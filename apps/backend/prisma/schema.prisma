@@ -794,7 +794,9 @@ model ContentJob {
   // Campaign linkage (§ Content campaigns). A video spawned from an approved script
   // candidate carries the campaign + candidate it came from; standalone jobs leave these null.
   campaignId        String?  @map("campaign_id") @db.Uuid
-  scriptCandidateId String?  @map("script_candidate_id") @db.Uuid
+  // Unique so a script candidate can spawn at most one video — blocks a double-approve race
+  // (NULLs are distinct in Postgres, so standalone jobs are unaffected).
+  scriptCandidateId String?  @unique @map("script_candidate_id") @db.Uuid
   createdByUserId  String    @map("created_by_user_id") @db.Uuid
   reviewedByUserId String?   @map("reviewed_by_user_id") @db.Uuid
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz

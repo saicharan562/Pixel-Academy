@@ -113,7 +113,19 @@ async function publishInstagram(input: PublishInput, cfg: PublishConfig): Promis
   if (!pubRes.ok || !pub.id) {
     throw new Error(`Instagram publish failed: ${pubRes.status} ${JSON.stringify(pub.error ?? pub).slice(0, 300)}`);
   }
-  return { provider: 'meta_youtube', externalId: pub.id, externalUrl: `https://instagram.com/reel/${pub.id}` };
+
+  // Fetch the real permalink (the media id is not a usable reel URL on its own).
+  let permalink: string | null = null;
+  try {
+    const linkRes = await fetch(`${GRAPH}/${pub.id}?fields=permalink&access_token=${encodeURIComponent(token)}`, {
+      signal: AbortSignal.timeout(20_000),
+    });
+    const linkData = (await linkRes.json().catch(() => ({}))) as { permalink?: string };
+    permalink = linkData.permalink ?? null;
+  } catch {
+    /* non-fatal — the post is live even if we couldn't resolve its URL */
+  }
+  return { provider: 'meta_youtube', externalId: pub.id, externalUrl: permalink };
 }
 
 // ───────────────────────── YouTube (Data API) ─────────────────────────

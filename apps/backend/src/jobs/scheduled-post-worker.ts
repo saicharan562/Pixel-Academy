@@ -80,12 +80,16 @@ export function startScheduledPostWorker() {
   return worker;
 }
 
-/** Mark a campaign `done` once none of its posts are still scheduled/publishing. */
+/**
+ * Mark a campaign `done` only once every post has actually published — i.e. none are still
+ * scheduled/publishing AND none failed. A campaign with a failed post is left as-is so it
+ * isn't misreported as successfully completed.
+ */
 async function maybeFinishCampaign(campaignId: string) {
-  const pending = await prisma.scheduledPost.count({
-    where: { campaignId, status: { in: ['scheduled', 'publishing'] } },
+  const unresolved = await prisma.scheduledPost.count({
+    where: { campaignId, status: { in: ['scheduled', 'publishing', 'failed'] } },
   });
-  if (pending === 0) {
+  if (unresolved === 0) {
     await prisma.contentCampaign.updateMany({
       where: { id: campaignId, deletedAt: null, status: { in: ['producing', 'scheduled'] } },
       data: { status: 'done' },

@@ -181,7 +181,14 @@ export async function scheduleContentPosts(principal: AuthPrincipal, id: string,
           createdByUserId: principal.userId,
         },
       });
-      await enqueueScheduledPost(postId, when);
+      try {
+        await enqueueScheduledPost(postId, when);
+      } catch (err) {
+        // Don't leave a 'scheduled' post with no job that will never fire — mark it failed.
+        logger.error({ err: (err as Error).message, postId }, '[publish] enqueue failed; marking post failed');
+        await prisma.scheduledPost.update({ where: { id: postId }, data: { status: 'failed', error: 'Could not queue the post' } }).catch(() => undefined);
+        throw err;
+      }
       return postId;
     }),
   );

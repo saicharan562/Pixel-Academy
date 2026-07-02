@@ -3,7 +3,6 @@ import type {
   ContentStatus,
   ContentPlatform,
   ContentAgent,
-  CreateContentJobInput,
   ContentReviewInput,
 } from '@pixel/shared';
 import { api } from '../../lib/api.js';
@@ -55,14 +54,6 @@ export function useContentJobs(params: { status?: ContentStatus } = {}) {
       const anyLive = pages.some((p) => p.data.some((r) => LIVE_STATUSES.includes(r.status)));
       return anyLive ? 4000 : false;
     },
-  });
-}
-
-export function useCreateContentJob() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateContentJobInput) => api.post<ContentJobRow>('/content', input),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['content'] }),
   });
 }
 

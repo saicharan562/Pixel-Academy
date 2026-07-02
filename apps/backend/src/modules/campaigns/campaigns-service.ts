@@ -136,32 +136,39 @@ export async function approveScript(principal: AuthPrincipal, id: string, candid
   if (candidate.status === 'approved') throw conflict('Script already approved');
 
   const jobId = uuidv7();
-  await prisma.$transaction([
-    prisma.scriptCandidate.update({ where: { id: candidateId }, data: { status: 'approved' } }),
-    prisma.contentJob.create({
-      data: {
-        id: jobId,
-        topic: campaign.topic ?? 'Campaign video',
-        agentType: campaign.agentType,
-        brief: campaign.brief ?? null,
-        script: candidate.script,
-        caption: candidate.caption,
-        status: 'draft',
-        platforms: campaign.platforms,
-        campaignId: id,
-        scriptCandidateId: candidateId,
-        createdByUserId: principal.userId,
-      },
-    }),
-    prisma.contentCampaign.update({ where: { id }, data: { status: 'producing' } }),
-  ]);
+  try {
+    await prisma.$transaction([
+      prisma.scriptCandidate.update({ where: { id: candidateId }, data: { status: 'approved' } }),
+      prisma.contentJob.create({
+        data: {
+          id: jobId,
+          topic: campaign.topic ?? 'Campaign video',
+          agentType: campaign.agentType,
+          brief: campaign.brief ?? null,
+          script: candidate.script,
+          caption: candidate.caption,
+          status: 'draft',
+          platforms: campaign.platforms,
+          campaignId: id,
+          scriptCandidateId: candidateId,
+          createdByUserId: principal.userId,
+        },
+      }),
+      prisma.contentCampaign.update({ where: { id }, data: { status: 'producing' } }),
+    ]);
+  } catch (err) {
+    // Unique(scriptCandidateId) violation → a concurrent approve already spawned the video.
+    if ((err as { code?: string }).code === 'P2002') throw conflict('Script already approved');
+    throw err;
+  }
   try {
     await enqueueContentRender({ contentJobId: jobId });
   } catch (err) {
-    // The candidate is approved + job row exists; surface a clear error but don't roll back
-    // the approval (the video can be regenerated from the Content studio).
+    // The row committed but the render couldn't be queued — mark it failed (not stuck in
+    // 'draft') so it's recoverable via Regenerate in the Content studio.
     logger.error({ err: (err as Error).message, jobId }, '[content] render enqueue failed for approved script');
-    throw conflict('Script approved but the render could not be queued — try again from the video.');
+    await prisma.contentJob.update({ where: { id: jobId }, data: { status: 'failed', error: 'Render could not be queued' } }).catch(() => undefined);
+    throw conflict('Script approved but the render could not be queued — retry it from the Content studio.');
   }
   await writeAudit({ actorId: principal.userId, action: 'campaign.script.approve', entityType: 'script_candidate', entityId: candidateId, ip });
   return getCampaign(principal, id);
