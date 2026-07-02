@@ -1,6 +1,11 @@
+import { CONTENT_AGENT, type ContentAgent } from '@pixel/shared';
 import { prisma } from './prisma.js';
 import { env } from '../config/env.js';
 import { decryptSecret } from './secret-crypto.js';
+import { DEFAULT_AGENT_SYSTEM } from './gemini.js';
+
+/** app_settings key holding a per-agent system-prompt override, e.g. AGENT_PROMPT_social_reel. */
+export const agentPromptKey = (agent: ContentAgent) => `AGENT_PROMPT_${agent}`;
 
 /**
  * Runtime app settings — the content-agent config, resolved DB-over-env. Values set from
@@ -37,6 +42,8 @@ export interface ContentConfig {
   llmProvider: 'gemini' | 'stub';
   geminiApiKey: string | null;
   geminiModel: string;
+  /** Effective system prompt per agent — a Settings override, or the built-in default. */
+  agentPrompts: Record<ContentAgent, string>;
   heygenApiKey: string | null;
   heygenAvatarId: string | null;
   heygenVoiceId: string | null;
@@ -93,8 +100,12 @@ export async function resolveContentConfig(): Promise<ContentConfig> {
   const db = await loadDbSettings();
   const provider = (pick(db, SETTING_KEYS.LLM_PROVIDER, env.LLM_PROVIDER) ?? 'stub') === 'gemini'
     ? 'gemini' : 'stub';
+  const agentPrompts = Object.fromEntries(
+    CONTENT_AGENT.map((a) => [a, db.get(agentPromptKey(a))?.trim() || DEFAULT_AGENT_SYSTEM[a]]),
+  ) as Record<ContentAgent, string>;
   return {
     llmProvider: provider,
+    agentPrompts,
     geminiApiKey: pick(db, SETTING_KEYS.GEMINI_API_KEY, env.GEMINI_API_KEY),
     geminiModel: pick(db, SETTING_KEYS.GEMINI_MODEL, env.GEMINI_MODEL) ?? 'gemini-2.5-flash',
     heygenApiKey: pick(db, SETTING_KEYS.HEYGEN_API_KEY, env.HEYGEN_API_KEY),

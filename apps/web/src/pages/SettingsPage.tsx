@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { KeyRound, CheckCircle2, CircleSlash, Sparkles, Video, Send } from 'lucide-react';
-import type { ContentSettingsInput, PublishProvider, SecretSettingView } from '@pixel/shared';
+import { KeyRound, CheckCircle2, CircleSlash, Sparkles, Video, Send, Wand2, RotateCcw } from 'lucide-react';
+import { CONTENT_AGENT_META, type ContentSettingsInput, type PublishProvider, type SecretSettingView } from '@pixel/shared';
 import { ApiRequestError } from '../lib/api.js';
 import { useToast } from '../components/ui/toast.js';
-import { Badge, Button, ErrorNote, Input, PageHeader, Select } from '../components/ui.js';
+import { Badge, Button, ErrorNote, Input, PageHeader, Select, Textarea } from '../components/ui.js';
 import { useContentSettings, useUpdateContentSettings } from '../features/settings/api.js';
 
 /**
@@ -23,6 +23,8 @@ export function SettingsPage() {
   const [heygenVoiceId, setHeygenVoiceId] = useState('');
   const [publishProvider, setPublishProvider] = useState<PublishProvider>('stub');
   const [metaIgUserId, setMetaIgUserId] = useState('');
+  // Per-agent prompt drafts, keyed by agent.
+  const [promptDrafts, setPromptDrafts] = useState<Record<string, string>>({});
   // Secret fields (empty unless the user is entering a new value).
   const [geminiApiKey, setGeminiApiKey] = useState('');
   const [heygenApiKey, setHeygenApiKey] = useState('');
@@ -38,6 +40,7 @@ export function SettingsPage() {
     setHeygenVoiceId(data.heygenVoiceId);
     setPublishProvider(data.publishProvider);
     setMetaIgUserId(data.metaIgUserId);
+    setPromptDrafts(Object.fromEntries(data.agentPrompts.map((a) => [a.agent, a.prompt])));
   }, [data]);
 
   async function submit(e: FormEvent) {
@@ -57,6 +60,13 @@ export function SettingsPage() {
     if (ayrshareApiKey) input.ayrshareApiKey = ayrshareApiKey;
     if (metaAccessToken) input.metaAccessToken = metaAccessToken;
     if (youtubeAccessToken) input.youtubeAccessToken = youtubeAccessToken;
+    // Only send agent prompts the user actually edited (compared to the loaded value).
+    const editedPrompts: Record<string, string> = {};
+    for (const a of data?.agentPrompts ?? []) {
+      const draft = promptDrafts[a.agent] ?? '';
+      if (draft !== a.prompt && draft.trim().length > 0) editedPrompts[a.agent] = draft;
+    }
+    if (Object.keys(editedPrompts).length) input.agentPrompts = editedPrompts as ContentSettingsInput['agentPrompts'];
     try {
       await update.mutateAsync(input);
       setGeminiApiKey('');
@@ -76,6 +86,16 @@ export function SettingsPage() {
       toast.success('Key removed');
     } catch (e2) {
       toast.error('Failed to remove key', e2 instanceof ApiRequestError ? e2.displayMessage : undefined);
+    }
+  }
+
+  async function resetPrompt(agent: string) {
+    try {
+      // Empty string clears the override → the built-in default resumes.
+      await update.mutateAsync({ agentPrompts: { [agent]: '' } as ContentSettingsInput['agentPrompts'] });
+      toast.success('Reset to default');
+    } catch (e2) {
+      toast.error('Reset failed', e2 instanceof ApiRequestError ? e2.displayMessage : undefined);
     }
   }
 
@@ -120,6 +140,28 @@ export function SettingsPage() {
             />
             <Input label="HeyGen Avatar ID" value={heygenAvatarId} onChange={(e) => setHeygenAvatarId(e.target.value)} placeholder="e.g. Daisy-inshirt-20220818" />
             <Input label="HeyGen Voice ID" hint="Optional" value={heygenVoiceId} onChange={(e) => setHeygenVoiceId(e.target.value)} placeholder="Leave blank for the avatar's default voice" />
+          </Section>
+
+          {/* Agent prompts */}
+          <Section icon={Wand2} title="Agent prompts" desc="Tune how each agent writes — structure, tone, length. Edit and save, or reset to default.">
+            {data.agentPrompts.map((a) => (
+              <div key={a.agent}>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-sm font-medium text-content">{CONTENT_AGENT_META[a.agent].label}</span>
+                  <div className="flex items-center gap-2">
+                    <Badge tone={a.isDefault ? 'slate' : 'blue'}>{a.isDefault ? 'Default' : 'Custom'}</Badge>
+                    {!a.isDefault && (
+                      <button type="button" onClick={() => void resetPrompt(a.agent)}
+                        className="inline-flex items-center gap-1 text-xs text-content-tertiary hover:text-content">
+                        <RotateCcw className="h-3 w-3" />Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <Textarea value={promptDrafts[a.agent] ?? ''} rows={5}
+                  onChange={(e) => setPromptDrafts((d) => ({ ...d, [a.agent]: e.target.value }))} />
+              </div>
+            ))}
           </Section>
 
           {/* Publishing */}

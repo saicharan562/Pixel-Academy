@@ -50,9 +50,10 @@ export function startCampaignScriptsWorker() {
         await setStatus(campaignId, { topic, cta });
       }
 
-      // Write N distinct candidates in the campaign's agent style.
+      // Write N distinct candidates in the campaign's agent style (prompt = Settings override or default).
+      const agent = campaign.agentType as ContentAgent;
       const batch = await generateScriptBatch(
-        { topic, agent: campaign.agentType as ContentAgent, cta: cta || undefined, brief: campaign.brief ?? undefined },
+        { topic, agent, system: cfg.agentPrompts[agent], cta: cta || undefined, brief: campaign.brief ?? undefined },
         campaign.scriptCount,
         scriptCfg,
       );

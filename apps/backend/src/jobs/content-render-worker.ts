@@ -59,7 +59,7 @@ export function startContentRenderWorker() {
       let caption = job.caption ?? '';
       if (!script) {
         await advance(contentJobId, { status: 'scripting' });
-        const result = await generateScript({ topic: job.topic, agent, brief: job.brief ?? undefined }, scriptCfg);
+        const result = await generateScript({ topic: job.topic, agent, system: cfg.agentPrompts[agent], brief: job.brief ?? undefined }, scriptCfg);
         script = result.script;
         caption = caption || result.caption;
         await advance(contentJobId, { script, caption });

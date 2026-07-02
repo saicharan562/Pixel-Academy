@@ -5,7 +5,7 @@ import {
   INVOICE_STATUS, PAYMENT_METHOD, EXPENSE_STATUS, CONTRACT_STATUS, TICKET_STATUS,
   TICKET_EVENT_TYPE, KB_STATUS, KB_AUDIENCE, RECURRENCE_FREQ,
   CONTENT_STATUS, CONTENT_PLATFORM, CONTENT_AGENT, CAMPAIGN_STATUS, CAMPAIGN_DEFAULT_SCRIPT_COUNT,
-  PUBLISH_PROVIDER,
+  PUBLISH_PROVIDER, type ContentAgent,
 } from './enums.js';
 
 /**
@@ -495,6 +495,8 @@ export const ContentSettingsSchema = z
     heygenApiKey: z.string().max(400).optional(),
     heygenAvatarId: z.string().trim().max(200).optional(),
     heygenVoiceId: z.string().trim().max(200).optional(),
+    // Per-agent system-prompt overrides (empty string resets to the built-in default).
+    agentPrompts: z.record(z.enum(CONTENT_AGENT), z.string().trim().max(4000)).optional(),
     // Publishing
     publishProvider: z.enum(PUBLISH_PROVIDER).optional(),
     ayrshareApiKey: z.string().max(400).optional(),
@@ -504,6 +506,13 @@ export const ContentSettingsSchema = z
   })
   .strict();
 export type ContentSettingsInput = z.infer<typeof ContentSettingsSchema>;
+
+/** One agent's effective prompt for the Settings editor. */
+export interface AgentPromptView {
+  agent: ContentAgent;
+  prompt: string;
+  isDefault: boolean;
+}
 
 /** Where an effective value comes from — DB setting wins over env, else unset. */
 export type SettingSource = 'db' | 'env' | 'none';
@@ -533,6 +542,8 @@ export interface ContentSettingsView {
   youtubeAccessToken: SecretSettingView;
   /** True once the selected publish provider has the credentials it needs. */
   publishReady: boolean;
+  /** Effective per-agent prompts (override or default) for the prompt editor. */
+  agentPrompts: AgentPromptView[];
 }
 
 // ───────────────────────── Invoices (GST) ─────────────────────────

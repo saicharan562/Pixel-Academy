@@ -1,8 +1,10 @@
 import type { AuthPrincipal, ContentSettingsInput, ContentSettingsView, SecretSettingView } from '@pixel/shared';
+import { CONTENT_AGENT } from '@pixel/shared';
 import { prisma } from '../../lib/prisma.js';
 import { env } from '../../config/env.js';
 import { encryptSecret, decryptSecret, last4 } from '../../lib/secret-crypto.js';
-import { SETTING_KEYS, SECRET_KEYS } from '../../lib/app-settings.js';
+import { SETTING_KEYS, SECRET_KEYS, agentPromptKey } from '../../lib/app-settings.js';
+import { DEFAULT_AGENT_SYSTEM } from '../../lib/gemini.js';
 import { writeAudit } from '../audit/audit-service.js';
 
 /**
@@ -46,6 +48,12 @@ export async function getContentSettings(): Promise<ContentSettingsView> {
       : publishProvider === 'meta_youtube' ? (metaAccessToken.configured && metaIgUserId.length > 0)
       : false;
 
+  // Effective per-agent prompts: a saved override, else the built-in default.
+  const agentPrompts = CONTENT_AGENT.map((agent) => {
+    const override = raw.get(agentPromptKey(agent));
+    return { agent, prompt: override ?? DEFAULT_AGENT_SYSTEM[agent], isDefault: !override };
+  });
+
   return {
     llmProvider,
     geminiModel,
@@ -60,6 +68,7 @@ export async function getContentSettings(): Promise<ContentSettingsView> {
     metaAccessToken,
     youtubeAccessToken,
     publishReady,
+    agentPrompts,
   };
 }
 
@@ -97,6 +106,14 @@ export async function updateContentSettings(
     [SETTING_KEYS.META_IG_USER_ID]: input.metaIgUserId,
     [SETTING_KEYS.YOUTUBE_ACCESS_TOKEN]: input.youtubeAccessToken,
   };
+  // Per-agent prompt overrides (empty string resets to default).
+  if (input.agentPrompts) {
+    for (const agent of CONTENT_AGENT) {
+      const val = input.agentPrompts[agent];
+      if (val !== undefined) map[agentPromptKey(agent)] = val;
+    }
+  }
+
   for (const [key, value] of Object.entries(map)) {
     if (value === undefined) continue; // omitted → leave untouched
     await put(key, value, principal.userId);

@@ -23,6 +23,8 @@ export interface ScriptRequest {
   topic: string;
   /** Which content agent (mode) is writing — shapes structure, tone, and length. */
   agent: ContentAgent;
+  /** Effective system prompt for the agent (a Settings override, or the built-in default). */
+  system?: string;
   /** The desired call-to-action (e.g. "join the free webinar", "book a call"). */
   cta?: string;
   /** Free-form guidance: tone, target audience, brand notes. */
@@ -38,28 +40,42 @@ export interface ScriptResult {
 }
 
 /**
- * Per-agent system prompts. Each agent is a distinct "mode" of the studio. Add a new agent
- * by extending CONTENT_AGENT (shared) and adding its spec here — everything else flows through.
+ * Default per-agent system prompts. Each agent is a "mode" of the studio. These are DEFAULTS —
+ * they can be overridden per-agent from Settings (stored in app_settings, resolved into the
+ * ScriptConfig). Audience/tone are intentionally NOT hardcoded here; they come from the brief.
  */
-const AGENT_SYSTEM: Record<ContentAgent, string> = {
+export const DEFAULT_AGENT_SYSTEM: Record<ContentAgent, string> = {
   social_reel: [
-    'You write short-form social video scripts (Reels / Shorts) for an education/coaching brand.',
-    'Audience: aspiring creators and small business owners in India. Tone: warm, direct, high-energy, no fluff.',
-    'Structure: (1) a 1-line scroll-stopping hook, (2) 3-5 short punchy value lines,',
-    '(3) a single clear call-to-action. Keep it ~100-120 spoken words.',
-    'Write ONLY what should be spoken aloud — no scene directions, no emojis, no markdown.',
+    'You write short-form social video scripts (Reels / Shorts).',
+    'HOOK: open with a 3-8 word pattern-interrupt that stops the scroll — a bold claim, a sharp question, or a surprising fact. No throat-clearing, no "In this video".',
+    'BODY: 3-4 short, concrete value lines. Specific and skimmable — no filler or vague motivation.',
+    'CTA: end with ONE clear call-to-action.',
+    'LENGTH: hard limit 80 spoken words. Do not exceed.',
+    'Write ONLY words to be spoken aloud — no scene directions, emojis, hashtags, or markdown.',
+    'Use the audience and tone from the brief; if none is given, keep it warm, direct, and high-energy.',
   ].join(' '),
   ad_video: [
-    'You write direct-response video AD scripts designed to convert cold viewers into signups/buyers.',
-    'Audience: creators and small business owners in India. Tone: confident, persuasive, benefit-led, urgent but not sleazy.',
-    'Structure: (1) call out the problem/pain, (2) agitate briefly, (3) present the offer as the solution with 1-2 concrete benefits,',
-    '(4) a single strong, specific call-to-action with a reason to act now. Keep it tight, ~60-90 spoken words.',
-    'Write ONLY what should be spoken aloud — no scene directions, no emojis, no markdown.',
+    'You write direct-response video AD scripts that convert cold viewers into signups/buyers.',
+    'HOOK: 3-8 word pattern-interrupt that names the viewer\'s pain or desire. No throat-clearing.',
+    'BODY: agitate the problem in one line, then present the offer as the solution with 1-2 concrete, specific benefits.',
+    'CTA: one strong, specific call-to-action with a reason to act now.',
+    'LENGTH: hard limit 70 spoken words. Do not exceed.',
+    'Write ONLY words to be spoken aloud — no scene directions, emojis, hashtags, or markdown.',
+    'Use the audience and tone from the brief; if none is given, be confident, persuasive, and benefit-led (never sleazy).',
   ].join(' '),
 };
 
-function systemFor(agent: ContentAgent): string {
-  return AGENT_SYSTEM[agent] ?? AGENT_SYSTEM.social_reel;
+/** Hook styles cycled across a batch so every script opens differently. */
+const HOOK_STYLES = [
+  'a provocative question', 'a bold contrarian claim', 'a surprising stat or fact',
+  'a "you\'re doing it wrong" callout', 'a short 1-line story or scenario', 'a myth to bust',
+  'a direct challenge to the viewer', 'a before-vs-after contrast', 'an urgent warning',
+  'a relatable pain point',
+];
+
+/** The effective system prompt for a request — a per-agent override if present, else the default. */
+function systemFor(req: ScriptRequest): string {
+  return req.system?.trim() || DEFAULT_AGENT_SYSTEM[req.agent] || DEFAULT_AGENT_SYSTEM.social_reel;
 }
 
 function briefLines(req: ScriptRequest): string[] {
@@ -72,7 +88,7 @@ function briefLines(req: ScriptRequest): string[] {
 
 function buildPrompt(req: ScriptRequest): string {
   return [
-    systemFor(req.agent),
+    systemFor(req),
     '',
     ...briefLines(req),
     '',
@@ -241,12 +257,16 @@ function stubBatch(req: ScriptRequest, n: number): ScriptResult[] {
 export async function generateScriptBatch(req: ScriptRequest, n: number, cfg: ScriptConfig): Promise<ScriptResult[]> {
   if (cfg.provider !== 'gemini' || !cfg.apiKey) return stubBatch(req, n);
 
+  // Assign each script a different hook style so the batch genuinely diverges.
+  const assignments = Array.from({ length: n }, (_, i) => `#${i + 1}: open with ${HOOK_STYLES[i % HOOK_STYLES.length]}`).join('; ');
   const prompt = [
-    systemFor(req.agent),
+    systemFor(req),
     '',
     ...briefLines(req),
     '',
-    `Write ${n} DISTINCT scripts on this topic — different hooks and angles, each standalone, all in the style above.`,
+    `Write ${n} DISTINCT scripts on this topic. Each MUST use a genuinely different hook AND a different body — never reuse phrasing across them.`,
+    `Assign hook styles exactly as: ${assignments}.`,
+    'Every script must obey the LENGTH limit above.',
     'Return a strict JSON array of exactly ' + n + ' objects and nothing else:',
     '[{"script": "<spoken script>", "caption": "<caption with 3-5 hashtags>"}, ...]',
   ].join('\n');
