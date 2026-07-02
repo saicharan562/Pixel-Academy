@@ -54,3 +54,32 @@ services:
         sync: false
       - key: SEED_ADMIN_PASSWORD
         sync: false
+      # ── Content agent (AI avatar videos) ──
+      - key: LLM_PROVIDER
+        value: gemini # script writer; falls back to stub if GEMINI_API_KEY unset
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: HEYGEN_API_KEY
+        sync: false
+      - key: HEYGEN_AVATAR_ID
+        sync: false # your ready avatar's id
+      - key: HEYGEN_VOICE_ID
+        sync: false # optional: HeyGen voice id / cloned voice
+      # Encrypts API keys entered via the Settings UI. Set this explicitly (any long random
+      # string) so rotating JWT_REFRESH_SECRET never orphans stored keys. Generate once with:
+      #   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+      - key: SETTINGS_ENCRYPTION_KEY
+        sync: false
+      # Publishing (Phase C). All also settable from the in-app Settings UI (DB overrides env).
+      - key: PUBLISH_PROVIDER
+        value: stub # stub | ayrshare | meta_youtube
+      - key: AYRSHARE_API_KEY
+        sync: false
+      - key: META_ACCESS_TOKEN
+        sync: false
+      - key: META_IG_USER_ID
+        sync: false
+      - key: YOUTUBE_ACCESS_TOKEN
+        sync: false
