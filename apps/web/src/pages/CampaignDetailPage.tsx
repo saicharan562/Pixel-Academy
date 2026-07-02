@@ -40,7 +40,7 @@ export function CampaignDetailPage() {
   const { can } = useAuth();
   const { data: c, isLoading, error } = useCampaign(id);
 
-  if (error) return <div><BackBtn onClick={() => nav('/campaigns')} /><ErrorNote message={(error as ApiRequestError).displayMessage} /></div>;
+  if (error) return <div><BackBtn onClick={() => nav('/content')} /><ErrorNote message={(error as ApiRequestError).displayMessage} /></div>;
   if (isLoading || !c) return <div className="h-64 rounded-xl border border-line bg-surface-2/40" />;
 
   const activeLevel = levelFor(c.status);
@@ -49,7 +49,7 @@ export function CampaignDetailPage() {
 
   return (
     <div>
-      <BackBtn onClick={() => nav('/campaigns')} />
+      <BackBtn onClick={() => nav('/content')} />
       <PageHeader
         title={c.topic || c.landingUrl || 'Campaign'}
         subtitle={c.cta ? `CTA: ${c.cta}` : c.source === 'landing' ? 'From landing page' : 'Topic campaign'}

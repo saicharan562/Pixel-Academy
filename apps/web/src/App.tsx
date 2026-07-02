@@ -22,7 +22,6 @@ const UsersPage = lazy(() => import('./pages/UsersPage.js').then((m) => ({ defau
 const TicketsPage = lazy(() => import('./pages/TicketsPage.js').then((m) => ({ default: m.TicketsPage })));
 const DealsPage = lazy(() => import('./pages/DealsPage.js').then((m) => ({ default: m.DealsPage })));
 const ContentPage = lazy(() => import('./pages/ContentPage.js').then((m) => ({ default: m.ContentPage })));
-const CampaignsPage = lazy(() => import('./pages/CampaignsPage.js').then((m) => ({ default: m.CampaignsPage })));
 const CampaignDetailPage = lazy(() => import('./pages/CampaignDetailPage.js').then((m) => ({ default: m.CampaignDetailPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage.js').then((m) => ({ default: m.SettingsPage })));
 const ExpensesPage = lazy(() => import('./pages/ExpensesPage.js').then((m) => ({ default: m.ExpensesPage })));
@@ -56,7 +55,6 @@ export function App() {
           <Route path="clients" element={<ProtectedRoute permission={PERMISSIONS.CLIENT_VIEW}><ClientsPage /></ProtectedRoute>} />
           <Route path="deals" element={<ProtectedRoute permission={PERMISSIONS.DEAL_VIEW}><DealsPage /></ProtectedRoute>} />
           <Route path="content" element={<ProtectedRoute permission={PERMISSIONS.CONTENT_VIEW}><ContentPage /></ProtectedRoute>} />
-          <Route path="campaigns" element={<ProtectedRoute permission={PERMISSIONS.CONTENT_VIEW}><CampaignsPage /></ProtectedRoute>} />
           <Route path="campaigns/:id" element={<ProtectedRoute permission={PERMISSIONS.CONTENT_VIEW}><CampaignDetailPage /></ProtectedRoute>} />
           <Route path="projects" element={<ProtectedRoute permission={PERMISSIONS.PROJECT_VIEW}><ProjectsPage /></ProtectedRoute>} />
           <Route path="tasks" element={<ProtectedRoute permission={PERMISSIONS.TASK_VIEW}><TasksPage /></ProtectedRoute>} />

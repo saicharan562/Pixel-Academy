@@ -1,19 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
-import { Clapperboard, Plus, Check, X, RefreshCw, Trash2, Loader2 } from 'lucide-react';
+import { Clapperboard, Rocket, Plus, Check, X, RefreshCw, Trash2, Loader2 } from 'lucide-react';
 import { CONTENT_AGENT_META, PERMISSIONS, type ContentStatus } from '@pixel/shared';
 import { useAuth } from '../lib/auth.js';
 import { ApiRequestError } from '../lib/api.js';
 import { useToast } from '../components/ui/toast.js';
 import { titleCase } from '../lib/format.js';
 import {
-  Badge, Button, EmptyState, ErrorNote, Input, Modal, PageHeader, type Tone,
+  Badge, Button, EmptyState, ErrorNote, Input, Modal, PageHeader, SegmentedControl, type Tone,
 } from '../components/ui.js';
 import {
   useContentJobs, useApproveContentJob, useRejectContentJob,
   useRegenerateContentJob, useDeleteContentJob, fetchContentVideoUrl, type ContentJobRow,
 } from '../features/content/api.js';
+import { useCampaigns } from '../features/campaigns/api.js';
+import { CampaignCard } from '../features/campaigns/CampaignCard.js';
 import { CampaignBriefModal } from '../features/campaigns/CampaignBriefModal.js';
 
 const statusTone: Record<ContentStatus, Tone> = {
@@ -22,10 +24,77 @@ const statusTone: Record<ContentStatus, Tone> = {
 };
 const LIVE: ContentStatus[] = ['draft', 'scripting', 'rendering', 'publishing'];
 
+type Tab = 'campaigns' | 'videos';
+
 export function ContentPage() {
   const { can } = useAuth();
   const nav = useNavigate();
+  const [tab, setTab] = useState<Tab>('campaigns');
   const [creating, setCreating] = useState(false);
+
+  return (
+    <div>
+      <PageHeader
+        title="Content studio"
+        subtitle="Brief → scripts → render → schedule, all in one place"
+        action={can(PERMISSIONS.CONTENT_CREATE) && <Button icon={Plus} onClick={() => setCreating(true)}>New</Button>}
+      />
+
+      <div className="mb-5">
+        <SegmentedControl<Tab>
+          ariaLabel="Content studio tabs"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'campaigns', label: <span className="inline-flex items-center gap-1.5"><Rocket className="h-3.5 w-3.5" />Campaigns</span> },
+            { value: 'videos', label: <span className="inline-flex items-center gap-1.5"><Clapperboard className="h-3.5 w-3.5" />Videos</span> },
+          ]}
+        />
+      </div>
+
+      {tab === 'campaigns'
+        ? <CampaignsTab canCreate={can(PERMISSIONS.CONTENT_CREATE)} onNew={() => setCreating(true)} onOpen={(id) => nav(`/campaigns/${id}`)} />
+        : <VideosTab />}
+
+      {creating && (
+        <CampaignBriefModal
+          title="New content — scripts first"
+          onClose={() => setCreating(false)}
+          onCreated={(id) => nav(`/campaigns/${id}`)}
+        />
+      )}
+    </div>
+  );
+}
+
+function CampaignsTab({ canCreate, onNew, onOpen }: { canCreate: boolean; onNew: () => void; onOpen: (id: string) => void }) {
+  const { data, isLoading, error } = useCampaigns();
+  const rows = data?.data ?? [];
+  if (error) return <ErrorNote message={(error as ApiRequestError).displayMessage} />;
+  if (isLoading) {
+    return (
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {[0, 1, 2].map((i) => <div key={i} className="h-32 rounded-xl border border-line bg-surface-2/40" />)}
+      </div>
+    );
+  }
+  if (rows.length === 0) {
+    return (
+      <EmptyState
+        icon={Rocket} title="No campaigns yet"
+        description="Start from a topic + CTA or a landing-page link. The agent writes scripts for you to edit and approve — then renders and schedules the videos."
+        action={canCreate ? <Button icon={Plus} onClick={onNew}>New campaign</Button> : undefined}
+      />
+    );
+  }
+  return (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {rows.map((c) => <CampaignCard key={c.id} c={c} onOpen={() => onOpen(c.id)} />)}
+    </div>
+  );
+}
+
+function VideosTab() {
   const [selected, setSelected] = useState<ContentJobRow | null>(null);
   const { data, isLoading, error, hasNextPage, isFetchingNextPage, fetchNextPage } = useContentJobs();
   const rows = useMemo(() => (data?.pages ?? []).flatMap((p) => p.data), [data]);
@@ -44,12 +113,6 @@ export function ContentPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Content studio"
-        subtitle="Answer a brief → pick & edit a script → then render the avatar video"
-        action={can(PERMISSIONS.CONTENT_CREATE) && <Button icon={Plus} onClick={() => setCreating(true)}>New video</Button>}
-      />
-
       <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <SummaryTile label="Awaiting review" value={stats.review} tone="amber" />
         <SummaryTile label="In the pipeline" value={stats.rendering} tone="violet" />
@@ -65,8 +128,7 @@ export function ContentPage() {
       ) : rows.length === 0 ? (
         <EmptyState
           icon={Clapperboard} title="No videos yet"
-          description="Start a new video: answer a short brief, the agent writes scripts, you edit & approve one, then it renders here for review."
-          action={can(PERMISSIONS.CONTENT_CREATE) ? <Button icon={Plus} onClick={() => setCreating(true)}>New video</Button> : undefined}
+          description="Approve a script in a campaign — its avatar video renders and lands here for review."
         />
       ) : (
         <>
@@ -83,13 +145,6 @@ export function ContentPage() {
         </>
       )}
 
-      {creating && (
-        <CampaignBriefModal
-          title="New video — scripts first"
-          onClose={() => setCreating(false)}
-          onCreated={(id) => nav(`/campaigns/${id}`)}
-        />
-      )}
       {live && <ReviewModal job={live} onClose={() => setSelected(null)} />}
     </div>
   );
