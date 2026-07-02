@@ -1,4 +1,4 @@
-import { CONTENT_AGENT, type ContentAgent } from '@pixel/shared';
+import { CONTENT_AGENT, EDIT_FEATURE, type ContentAgent, type EditFeature } from '@pixel/shared';
 import { prisma } from './prisma.js';
 import { env } from '../config/env.js';
 import { decryptSecret } from './secret-crypto.js';
@@ -27,6 +27,13 @@ export const SETTING_KEYS = {
   META_ACCESS_TOKEN: 'META_ACCESS_TOKEN',
   META_IG_USER_ID: 'META_IG_USER_ID',
   YOUTUBE_ACCESS_TOKEN: 'YOUTUBE_ACCESS_TOKEN',
+  // Video editing
+  EDIT_PROVIDER: 'EDIT_PROVIDER',
+  EDIT_FEATURES: 'EDIT_FEATURES',
+  SHOTSTACK_API_KEY: 'SHOTSTACK_API_KEY',
+  REMOTION_RENDER_URL: 'REMOTION_RENDER_URL',
+  EDIT_MUSIC_URL: 'EDIT_MUSIC_URL',
+  PEXELS_API_KEY: 'PEXELS_API_KEY',
 } as const;
 
 /** Which keys hold secrets (encrypted at rest, never returned to the client). */
@@ -36,6 +43,8 @@ export const SECRET_KEYS = new Set<string>([
   SETTING_KEYS.AYRSHARE_API_KEY,
   SETTING_KEYS.META_ACCESS_TOKEN,
   SETTING_KEYS.YOUTUBE_ACCESS_TOKEN,
+  SETTING_KEYS.SHOTSTACK_API_KEY,
+  SETTING_KEYS.PEXELS_API_KEY,
 ]);
 
 export interface ContentConfig {
@@ -92,6 +101,33 @@ export async function resolvePublishConfig(): Promise<PublishConfig> {
     metaAccessToken: pick(db, SETTING_KEYS.META_ACCESS_TOKEN, env.META_ACCESS_TOKEN),
     metaIgUserId: pick(db, SETTING_KEYS.META_IG_USER_ID, env.META_IG_USER_ID),
     youtubeAccessToken: pick(db, SETTING_KEYS.YOUTUBE_ACCESS_TOKEN, env.YOUTUBE_ACCESS_TOKEN),
+  };
+}
+
+export interface EditConfig {
+  provider: 'stub' | 'cloud' | 'remotion';
+  features: EditFeature[];
+  shotstackApiKey: string | null;
+  remotionRenderUrl: string | null;
+  musicUrl: string | null;
+  pexelsApiKey: string | null;
+}
+
+/** The effective video-editing config the render worker runs with (DB over env). */
+export async function resolveEditConfig(): Promise<EditConfig> {
+  const db = await loadDbSettings();
+  const p = pick(db, SETTING_KEYS.EDIT_PROVIDER, env.EDIT_PROVIDER);
+  const provider = p === 'cloud' || p === 'remotion' ? p : 'stub';
+  const featuresRaw = pick(db, SETTING_KEYS.EDIT_FEATURES, env.EDIT_FEATURES) ?? '';
+  const features = featuresRaw.split(',').map((f) => f.trim()).filter((f): f is EditFeature =>
+    (EDIT_FEATURE as readonly string[]).includes(f));
+  return {
+    provider,
+    features,
+    shotstackApiKey: pick(db, SETTING_KEYS.SHOTSTACK_API_KEY, env.SHOTSTACK_API_KEY),
+    remotionRenderUrl: pick(db, SETTING_KEYS.REMOTION_RENDER_URL, env.REMOTION_RENDER_URL),
+    musicUrl: pick(db, SETTING_KEYS.EDIT_MUSIC_URL, env.EDIT_MUSIC_URL),
+    pexelsApiKey: pick(db, SETTING_KEYS.PEXELS_API_KEY, env.PEXELS_API_KEY),
   };
 }
 

@@ -80,6 +80,14 @@ const EnvSchema = z.object({
   META_IG_USER_ID: z.string().optional(), // Instagram Business account id
   YOUTUBE_ACCESS_TOKEN: z.string().optional(), // OAuth access token for YouTube Data API
 
+  // AI video editing (post-render). `stub` = passthrough (no edit), safe default.
+  EDIT_PROVIDER: z.enum(['stub', 'cloud', 'remotion']).default('stub'),
+  EDIT_FEATURES: z.string().default('captions,hook'), // comma list: captions,hook,music,broll
+  SHOTSTACK_API_KEY: z.string().optional(),
+  REMOTION_RENDER_URL: z.string().optional(),
+  EDIT_MUSIC_URL: z.string().optional(),
+  PEXELS_API_KEY: z.string().optional(), // stock footage for B-roll
+
   // Encryption key for secret app_settings values (API keys entered via the UI). Any
   // string; a 32-byte AES key is derived from it. If unset, we derive from
   // JWT_REFRESH_SECRET so encryption works out of the box (set this explicitly in prod

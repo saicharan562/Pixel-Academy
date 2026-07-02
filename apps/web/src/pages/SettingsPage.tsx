@@ -1,6 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { KeyRound, CheckCircle2, CircleSlash, Sparkles, Video, Send, Wand2, RotateCcw } from 'lucide-react';
-import { CONTENT_AGENT_META, type ContentSettingsInput, type PublishProvider, type SecretSettingView } from '@pixel/shared';
+import { KeyRound, CheckCircle2, CircleSlash, Sparkles, Video, Send, Wand2, RotateCcw, Scissors } from 'lucide-react';
+import {
+  CONTENT_AGENT_META, EDIT_FEATURE, EDIT_FEATURE_META,
+  type ContentSettingsInput, type PublishProvider, type EditProvider, type EditFeature, type SecretSettingView,
+} from '@pixel/shared';
 import { ApiRequestError } from '../lib/api.js';
 import { useToast } from '../components/ui/toast.js';
 import { Badge, Button, ErrorNote, Input, PageHeader, Select, Textarea } from '../components/ui.js';
@@ -25,6 +28,13 @@ export function SettingsPage() {
   const [metaIgUserId, setMetaIgUserId] = useState('');
   // Per-agent prompt drafts, keyed by agent.
   const [promptDrafts, setPromptDrafts] = useState<Record<string, string>>({});
+  // Video editing
+  const [editProvider, setEditProvider] = useState<EditProvider>('stub');
+  const [editFeatures, setEditFeatures] = useState<EditFeature[]>([]);
+  const [remotionRenderUrl, setRemotionRenderUrl] = useState('');
+  const [editMusicUrl, setEditMusicUrl] = useState('');
+  const [shotstackApiKey, setShotstackApiKey] = useState('');
+  const [pexelsApiKey, setPexelsApiKey] = useState('');
   // Secret fields (empty unless the user is entering a new value).
   const [geminiApiKey, setGeminiApiKey] = useState('');
   const [heygenApiKey, setHeygenApiKey] = useState('');
@@ -41,7 +51,14 @@ export function SettingsPage() {
     setPublishProvider(data.publishProvider);
     setMetaIgUserId(data.metaIgUserId);
     setPromptDrafts(Object.fromEntries(data.agentPrompts.map((a) => [a.agent, a.prompt])));
+    setEditProvider(data.editProvider);
+    setEditFeatures(data.editFeatures);
+    setRemotionRenderUrl(data.remotionRenderUrl);
+    setEditMusicUrl(data.editMusicUrl);
   }, [data]);
+
+  const toggleFeature = (f: EditFeature) =>
+    setEditFeatures((cur) => (cur.includes(f) ? cur.filter((x) => x !== f) : [...cur, f]));
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -67,6 +84,13 @@ export function SettingsPage() {
       if (draft !== a.prompt && draft.trim().length > 0) editedPrompts[a.agent] = draft;
     }
     if (Object.keys(editedPrompts).length) input.agentPrompts = editedPrompts as ContentSettingsInput['agentPrompts'];
+    // Video editing
+    input.editProvider = editProvider;
+    input.editFeatures = editFeatures;
+    input.remotionRenderUrl = remotionRenderUrl;
+    input.editMusicUrl = editMusicUrl;
+    if (shotstackApiKey) input.shotstackApiKey = shotstackApiKey;
+    if (pexelsApiKey) input.pexelsApiKey = pexelsApiKey;
     try {
       await update.mutateAsync(input);
       setGeminiApiKey('');
@@ -74,6 +98,8 @@ export function SettingsPage() {
       setAyrshareApiKey('');
       setMetaAccessToken('');
       setYoutubeAccessToken('');
+      setShotstackApiKey('');
+      setPexelsApiKey('');
       toast.success('Settings saved', 'New config applies to the next video.');
     } catch (e2) {
       setErr(e2 instanceof ApiRequestError ? e2.displayMessage : 'Failed to save settings');
@@ -140,6 +166,58 @@ export function SettingsPage() {
             />
             <Input label="HeyGen Avatar ID" value={heygenAvatarId} onChange={(e) => setHeygenAvatarId(e.target.value)} placeholder="e.g. Daisy-inshirt-20220818" />
             <Input label="HeyGen Voice ID" hint="Optional" value={heygenVoiceId} onChange={(e) => setHeygenVoiceId(e.target.value)} placeholder="Leave blank for the avatar's default voice" />
+          </Section>
+
+          {/* Video editing */}
+          <div className={`flex items-center gap-2 rounded-xl border p-3 text-sm ${
+            data.editProvider !== 'stub' && data.editReady ? 'border-success/30 bg-success/[0.06] text-content' : 'border-line bg-surface-2/40 text-content-secondary'
+          }`}>
+            {data.editProvider !== 'stub' && data.editReady ? <CheckCircle2 className="h-4 w-4 text-success" /> : <CircleSlash className="h-4 w-4 text-content-tertiary" />}
+            {data.editProvider === 'stub'
+              ? 'Editing off — videos post as the raw avatar render. Pick an engine below to add captions, hooks & music.'
+              : data.editReady ? 'Editing on — rendered videos get polished before review.'
+              : 'Engine selected but missing credentials — add them below.'}
+          </div>
+          <Section icon={Scissors} title="Video editing" desc="Polish the avatar render before review — captions, hook, music, B-roll.">
+            <Select label="Engine" value={editProvider} onChange={(e) => setEditProvider(e.target.value as EditProvider)}>
+              <option value="stub">Off (post the raw render)</option>
+              <option value="cloud">Cloud API (Shotstack)</option>
+              <option value="remotion">Remotion (self-hosted)</option>
+            </Select>
+            {editProvider !== 'stub' && (
+              <>
+                <div>
+                  <p className="mb-1.5 text-xs font-medium text-content-secondary">Edits to apply</p>
+                  <div className="flex flex-wrap gap-2">
+                    {EDIT_FEATURE.map((f) => {
+                      const on = editFeatures.includes(f);
+                      return (
+                        <button key={f} type="button" onClick={() => toggleFeature(f)} title={EDIT_FEATURE_META[f].description}
+                          className={`rounded-lg border px-3 py-1.5 text-sm transition-colors duration-1 ${
+                            on ? 'border-accent/50 bg-accent/[0.08] text-content' : 'border-line text-content-secondary hover:border-line-strong'
+                          }`}>
+                          {EDIT_FEATURE_META[f].label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                {editProvider === 'cloud' && (
+                  <SecretField label="Shotstack API key" placeholder="Paste your Shotstack key" status={data.shotstackApiKey}
+                    value={shotstackApiKey} onChange={setShotstackApiKey} onClear={() => void clearSecret({ shotstackApiKey: '' })} />
+                )}
+                {editProvider === 'remotion' && (
+                  <Input label="Remotion render service URL" value={remotionRenderUrl} onChange={(e) => setRemotionRenderUrl(e.target.value)} placeholder="https://your-remotion-render.example.com/render" />
+                )}
+                {editFeatures.includes('music') && (
+                  <Input label="Background music URL" hint="Public MP3 URL" value={editMusicUrl} onChange={(e) => setEditMusicUrl(e.target.value)} placeholder="https://…/track.mp3" />
+                )}
+                {editFeatures.includes('broll') && (
+                  <SecretField label="Pexels API key" placeholder="For B-roll stock footage" status={data.pexelsApiKey}
+                    value={pexelsApiKey} onChange={setPexelsApiKey} onClear={() => void clearSecret({ pexelsApiKey: '' })} />
+                )}
+              </>
+            )}
           </Section>
 
           {/* Agent prompts */}

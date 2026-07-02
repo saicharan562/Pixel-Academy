@@ -19,10 +19,10 @@ import { CampaignCard } from '../features/campaigns/CampaignCard.js';
 import { CampaignBriefModal } from '../features/campaigns/CampaignBriefModal.js';
 
 const statusTone: Record<ContentStatus, Tone> = {
-  draft: 'slate', scripting: 'blue', rendering: 'violet', review: 'amber',
+  draft: 'slate', scripting: 'blue', rendering: 'violet', editing: 'violet', review: 'amber',
   approved: 'green', publishing: 'blue', published: 'green', rejected: 'red', failed: 'red',
 };
-const LIVE: ContentStatus[] = ['draft', 'scripting', 'rendering', 'publishing'];
+const LIVE: ContentStatus[] = ['draft', 'scripting', 'rendering', 'editing', 'publishing'];
 
 type Tab = 'campaigns' | 'videos';
 

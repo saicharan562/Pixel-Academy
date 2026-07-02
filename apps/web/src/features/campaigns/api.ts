@@ -76,7 +76,7 @@ export function useCampaign(id: string | null) {
     refetchInterval: (q) => {
       const c = q.state.data;
       if (!c) return false;
-      const videosLive = c.videos.some((v) => ['draft', 'scripting', 'rendering'].includes(v.status));
+      const videosLive = c.videos.some((v) => ['draft', 'scripting', 'rendering', 'editing'].includes(v.status));
       const postsLive = c.scheduledPosts.some((p) => p.status === 'publishing');
       return LIVE.includes(c.status) || videosLive || postsLive ? 4000 : false;
     },

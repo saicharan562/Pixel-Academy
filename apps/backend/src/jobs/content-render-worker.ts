@@ -4,9 +4,10 @@ import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { generateScript, generateCaption } from '../lib/gemini.js';
 import { submitAvatarVideo, pollAvatarVideo, downloadVideo } from '../lib/heygen.js';
-import { putObject, buildStorageKey } from '../modules/storage/storage-service.js';
+import { putObject, buildStorageKey, presignDownload } from '../modules/storage/storage-service.js';
 import { pushToUser } from '../realtime/io.js';
-import { resolveContentConfig } from '../lib/app-settings.js';
+import { resolveContentConfig, resolveEditConfig } from '../lib/app-settings.js';
+import { editingEnabled, editVideo } from '../lib/video-editor.js';
 import type { ContentAgent } from '@pixel/shared';
 
 /**
@@ -88,15 +89,35 @@ export function startContentRenderWorker() {
         }
         const { videoUrl } = await pollAvatarVideo(videoId, heygenCfg);
         const buffer = await downloadVideo(videoUrl);
-        const storageKey = buildStorageKey('content', `${contentJobId}.mp4`);
-        await putObject(storageKey, buffer, 'video/mp4');
+        const rawKey = buildStorageKey('content', `${contentJobId}-raw.mp4`);
+        await putObject(rawKey, buffer, 'video/mp4');
+
+        // 3) Edit — captions / hook / music / B-roll. Passthrough unless an editor is configured.
+        let finalKey = rawKey;
+        let editProvider: string | null = null;
+        const editCfg = await resolveEditConfig();
+        if (editingEnabled(editCfg)) {
+          await advance(contentJobId, { status: 'editing', rawVideoStorageKey: rawKey });
+          const rawUrl = await presignDownload(rawKey, 3600);
+          const edited = await editVideo(
+            { videoUrl: rawUrl, hookText: script.split(/[.!?\n]/)[0]?.trim() ?? '', script },
+            editCfg,
+          );
+          finalKey = buildStorageKey('content', `${contentJobId}.mp4`);
+          await putObject(finalKey, edited.videoBuffer, 'video/mp4');
+          editProvider = edited.provider;
+          logger.info({ contentJobId, editProvider }, '[content] edit complete');
+        }
+
         await advance(contentJobId, {
           status: 'review',
-          videoStorageKey: storageKey,
+          videoStorageKey: finalKey,
+          rawVideoStorageKey: editProvider ? rawKey : null,
+          editProvider,
           caption,
           error: null,
         });
-        logger.info({ contentJobId, storageKey }, '[content] render complete → review');
+        logger.info({ contentJobId, finalKey }, '[content] render complete → review');
       } else {
         // Stub: no HeyGen key (or no avatar) — surface the script for review without an MP4.
         const reason = !cfg.heygenApiKey

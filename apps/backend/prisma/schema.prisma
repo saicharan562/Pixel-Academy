@@ -783,9 +783,13 @@ model ContentJob {
   avatarId         String?   @map("avatar_id")
   voiceId          String?   @map("voice_id")
   heygenVideoId    String?   @map("heygen_video_id")
-  // Output — object-storage key + a caption for the post
-  videoStorageKey  String?   @map("video_storage_key")
-  caption          String?
+  // Output — object-storage keys. videoStorageKey is the FINAL video used for review/publish
+  // (edited if an editor ran, else the raw HeyGen render); rawVideoStorageKey keeps the
+  // pre-edit HeyGen output. editProvider records which editor produced the final.
+  videoStorageKey    String?  @map("video_storage_key")
+  rawVideoStorageKey String?  @map("raw_video_storage_key")
+  editProvider       String?  @map("edit_provider")
+  caption            String?
   // Publish tracking (Phase 3) — per-platform result ids as JSON
   publishResult    Json?     @map("publish_result")
   // Review + lifecycle

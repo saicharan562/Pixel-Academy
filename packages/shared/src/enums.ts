@@ -62,7 +62,7 @@ export type RecurrenceFreq = (typeof RECURRENCE_FREQ)[number];
  *   failed     → a pipeline step errored (see error field)
  */
 export const CONTENT_STATUS = [
-  'draft', 'scripting', 'rendering', 'review', 'approved', 'publishing', 'published', 'rejected', 'failed',
+  'draft', 'scripting', 'rendering', 'editing', 'review', 'approved', 'publishing', 'published', 'rejected', 'failed',
 ] as const;
 export type ContentStatus = (typeof CONTENT_STATUS)[number];
 
@@ -70,7 +70,8 @@ export type ContentStatus = (typeof CONTENT_STATUS)[number];
 export const CONTENT_TRANSITIONS: Record<ContentStatus, readonly ContentStatus[]> = {
   draft: ['scripting', 'failed'],
   scripting: ['rendering', 'failed'],
-  rendering: ['review', 'failed'],
+  rendering: ['editing', 'review', 'failed'],
+  editing: ['review', 'failed'],
   review: ['approved', 'rejected', 'failed'],
   approved: ['publishing', 'failed'],
   publishing: ['published', 'failed'],
@@ -144,6 +145,24 @@ export type ScheduledPostStatus = (typeof SCHEDULED_POST_STATUS)[number];
 /** Publishing backends, chosen in Settings. `stub` logs only (safe default, no keys). */
 export const PUBLISH_PROVIDER = ['stub', 'ayrshare', 'meta_youtube'] as const;
 export type PublishProvider = (typeof PUBLISH_PROVIDER)[number];
+
+/**
+ * AI video-editing engines, chosen in Settings. `stub` = passthrough (no edit), so the stage
+ * is safe by default. `cloud` = a JSON video API (Shotstack). `remotion` = a self-hosted
+ * Remotion render service.
+ */
+export const EDIT_PROVIDER = ['stub', 'cloud', 'remotion'] as const;
+export type EditProvider = (typeof EDIT_PROVIDER)[number];
+
+/** Which edits to apply, toggled in Settings. */
+export const EDIT_FEATURE = ['captions', 'hook', 'music', 'broll'] as const;
+export type EditFeature = (typeof EDIT_FEATURE)[number];
+export const EDIT_FEATURE_META: Record<EditFeature, { label: string; description: string }> = {
+  captions: { label: 'Auto-captions', description: 'Animated word-by-word subtitles.' },
+  hook: { label: 'Hook overlay', description: 'Big title card from the script hook in the first seconds.' },
+  music: { label: 'Background music', description: 'A music bed under the video.' },
+  broll: { label: 'B-roll cutaways', description: 'AI-picked stock footage over parts (most experimental).' },
+};
 
 export const SUPPLY_TYPE = ['intra_state', 'inter_state'] as const;
 export type SupplyType = (typeof SUPPLY_TYPE)[number];

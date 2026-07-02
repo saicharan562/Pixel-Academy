@@ -30,7 +30,7 @@ function levelFor(status: CampaignStatus): number {
 }
 
 const videoTone: Record<string, Tone> = {
-  draft: 'slate', scripting: 'blue', rendering: 'violet', review: 'amber',
+  draft: 'slate', scripting: 'blue', rendering: 'violet', editing: 'violet', review: 'amber',
   approved: 'green', publishing: 'blue', published: 'green', rejected: 'red', failed: 'red',
 };
 
@@ -226,7 +226,7 @@ function ScriptCard({ campaignId, s, canApprove, canEdit }: {
 }
 
 function VideoCard({ v }: { v: CampaignVideo }) {
-  const live = ['draft', 'scripting', 'rendering'].includes(v.status as ContentStatus);
+  const live = ['draft', 'scripting', 'rendering', 'editing'].includes(v.status as ContentStatus);
   return (
     <div className="rounded-xl border border-line bg-surface-2 p-4">
       <div className="flex items-center justify-between">

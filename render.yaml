@@ -83,3 +83,16 @@ services:
         sync: false
       - key: YOUTUBE_ACCESS_TOKEN
         sync: false
+      # AI video editing (post-render). stub = passthrough. All settable from Settings too.
+      - key: EDIT_PROVIDER
+        value: stub # stub | cloud | remotion
+      - key: EDIT_FEATURES
+        value: captions,hook # comma list: captions,hook,music,broll
+      - key: SHOTSTACK_API_KEY
+        sync: false
+      - key: REMOTION_RENDER_URL
+        sync: false
+      - key: EDIT_MUSIC_URL
+        sync: false
+      - key: PEXELS_API_KEY
+        sync: false

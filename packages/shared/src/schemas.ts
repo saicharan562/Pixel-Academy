@@ -5,7 +5,7 @@ import {
   INVOICE_STATUS, PAYMENT_METHOD, EXPENSE_STATUS, CONTRACT_STATUS, TICKET_STATUS,
   TICKET_EVENT_TYPE, KB_STATUS, KB_AUDIENCE, RECURRENCE_FREQ,
   CONTENT_STATUS, CONTENT_PLATFORM, CONTENT_AGENT, CAMPAIGN_STATUS, CAMPAIGN_DEFAULT_SCRIPT_COUNT,
-  PUBLISH_PROVIDER, type ContentAgent,
+  PUBLISH_PROVIDER, EDIT_PROVIDER, EDIT_FEATURE, type ContentAgent, type EditFeature, type EditProvider,
 } from './enums.js';
 
 /**
@@ -503,6 +503,13 @@ export const ContentSettingsSchema = z
     metaAccessToken: z.string().max(1000).optional(),
     metaIgUserId: z.string().trim().max(100).optional(),
     youtubeAccessToken: z.string().max(2000).optional(),
+    // Video editing
+    editProvider: z.enum(EDIT_PROVIDER).optional(),
+    editFeatures: z.array(z.enum(EDIT_FEATURE)).optional(),
+    shotstackApiKey: z.string().max(400).optional(),
+    remotionRenderUrl: z.string().trim().max(500).optional(),
+    editMusicUrl: z.string().trim().max(500).optional(),
+    pexelsApiKey: z.string().max(400).optional(),
   })
   .strict();
 export type ContentSettingsInput = z.infer<typeof ContentSettingsSchema>;
@@ -544,6 +551,15 @@ export interface ContentSettingsView {
   publishReady: boolean;
   /** Effective per-agent prompts (override or default) for the prompt editor. */
   agentPrompts: AgentPromptView[];
+  // Video editing
+  editProvider: EditProvider;
+  editFeatures: EditFeature[];
+  remotionRenderUrl: string;
+  editMusicUrl: string;
+  shotstackApiKey: SecretSettingView;
+  pexelsApiKey: SecretSettingView;
+  /** True once the selected editor has the credentials it needs (or stub). */
+  editReady: boolean;
 }
 
 // ───────────────────────── Invoices (GST) ─────────────────────────

@@ -1,5 +1,5 @@
-import type { AuthPrincipal, ContentSettingsInput, ContentSettingsView, SecretSettingView } from '@pixel/shared';
-import { CONTENT_AGENT } from '@pixel/shared';
+import type { AuthPrincipal, ContentSettingsInput, ContentSettingsView, SecretSettingView, EditFeature } from '@pixel/shared';
+import { CONTENT_AGENT, EDIT_FEATURE } from '@pixel/shared';
 import { prisma } from '../../lib/prisma.js';
 import { env } from '../../config/env.js';
 import { encryptSecret, decryptSecret, last4 } from '../../lib/secret-crypto.js';
@@ -54,6 +54,20 @@ export async function getContentSettings(): Promise<ContentSettingsView> {
     return { agent, prompt: override ?? DEFAULT_AGENT_SYSTEM[agent], isDefault: !override };
   });
 
+  // Video editing
+  const ep = raw.get(SETTING_KEYS.EDIT_PROVIDER) ?? env.EDIT_PROVIDER;
+  const editProvider = ep === 'cloud' || ep === 'remotion' ? ep : 'stub';
+  const editFeatures = (raw.get(SETTING_KEYS.EDIT_FEATURES) ?? env.EDIT_FEATURES)
+    .split(',').map((f) => f.trim()).filter((f): f is EditFeature => (EDIT_FEATURE as readonly string[]).includes(f));
+  const remotionRenderUrl = raw.get(SETTING_KEYS.REMOTION_RENDER_URL) ?? env.REMOTION_RENDER_URL ?? '';
+  const editMusicUrl = raw.get(SETTING_KEYS.EDIT_MUSIC_URL) ?? env.EDIT_MUSIC_URL ?? '';
+  const shotstackApiKey = secretView(SETTING_KEYS.SHOTSTACK_API_KEY, raw.get(SETTING_KEYS.SHOTSTACK_API_KEY), env.SHOTSTACK_API_KEY);
+  const pexelsApiKey = secretView(SETTING_KEYS.PEXELS_API_KEY, raw.get(SETTING_KEYS.PEXELS_API_KEY), env.PEXELS_API_KEY);
+  const editReady =
+    editProvider === 'cloud' ? shotstackApiKey.configured
+      : editProvider === 'remotion' ? remotionRenderUrl.length > 0
+      : true;
+
   return {
     llmProvider,
     geminiModel,
@@ -69,6 +83,13 @@ export async function getContentSettings(): Promise<ContentSettingsView> {
     youtubeAccessToken,
     publishReady,
     agentPrompts,
+    editProvider,
+    editFeatures,
+    remotionRenderUrl,
+    editMusicUrl,
+    shotstackApiKey,
+    pexelsApiKey,
+    editReady,
   };
 }
 
@@ -105,6 +126,13 @@ export async function updateContentSettings(
     [SETTING_KEYS.META_ACCESS_TOKEN]: input.metaAccessToken,
     [SETTING_KEYS.META_IG_USER_ID]: input.metaIgUserId,
     [SETTING_KEYS.YOUTUBE_ACCESS_TOKEN]: input.youtubeAccessToken,
+    [SETTING_KEYS.EDIT_PROVIDER]: input.editProvider,
+    [SETTING_KEYS.SHOTSTACK_API_KEY]: input.shotstackApiKey,
+    [SETTING_KEYS.REMOTION_RENDER_URL]: input.remotionRenderUrl,
+    [SETTING_KEYS.EDIT_MUSIC_URL]: input.editMusicUrl,
+    [SETTING_KEYS.PEXELS_API_KEY]: input.pexelsApiKey,
+    // Features: a comma list. An empty array clears to "none" (all edits off).
+    [SETTING_KEYS.EDIT_FEATURES]: input.editFeatures ? input.editFeatures.join(',') : undefined,
   };
   // Per-agent prompt overrides (empty string resets to default).
   if (input.agentPrompts) {

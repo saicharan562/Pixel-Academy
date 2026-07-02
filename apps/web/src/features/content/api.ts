@@ -32,7 +32,7 @@ export interface ContentJobRow {
 interface Page<T> { data: T[]; nextCursor: string | null }
 
 /** Statuses that are still moving — while any job is in one of these we poll faster. */
-const LIVE_STATUSES: ContentStatus[] = ['draft', 'scripting', 'rendering', 'publishing'];
+const LIVE_STATUSES: ContentStatus[] = ['draft', 'scripting', 'rendering', 'editing', 'publishing'];
 const PAGE_SIZE = 50;
 
 /** Paginated + live-polling job list. Returns pages the caller flattens. */
