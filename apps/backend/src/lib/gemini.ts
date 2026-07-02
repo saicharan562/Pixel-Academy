@@ -142,8 +142,10 @@ async function geminiGenerate(prompt: string, cfg: ScriptConfig, maxOutputTokens
     signal: AbortSignal.timeout(30_000), // don't let a hung LLM call block the worker
   });
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`Gemini generateContent failed: ${res.status} ${body.slice(0, 300)}`);
+    // Surface Gemini's own message (e.g. "API key not valid") cleanly for the UI.
+    const body = await res.json().catch(() => null) as { error?: { message?: string } } | null;
+    const msg = body?.error?.message ?? `HTTP ${res.status}`;
+    throw new Error(`Gemini: ${msg}`);
   }
   const data = (await res.json()) as {
     candidates?: { content?: { parts?: { text?: string }[] } }[];
@@ -151,16 +153,15 @@ async function geminiGenerate(prompt: string, cfg: ScriptConfig, maxOutputTokens
   return data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
 }
 
-/** Generate a short-form script + caption. Falls back to a stub when no key is configured. */
+/**
+ * Generate a short-form script + caption. When the provider is Gemini, a failure PROPAGATES
+ * (the job fails with a clear error) instead of silently degrading to a template — templates
+ * only appear when Stub is explicitly selected (or no key is set).
+ */
 export async function generateScript(req: ScriptRequest, cfg: ScriptConfig): Promise<ScriptResult> {
   if (cfg.provider === 'gemini' && cfg.apiKey) {
-    try {
-      const text = await geminiGenerate(buildPrompt(req), cfg, 800);
-      return parseScriptJson(text, req, cfg.model);
-    } catch (err) {
-      logger.warn({ err: (err as Error).message }, '[content] Gemini script failed; using stub');
-      return stubScript(req);
-    }
+    const text = await geminiGenerate(buildPrompt(req), cfg, 800);
+    return parseScriptJson(text, req, cfg.model);
   }
   logger.info('[content] script writer running in stub mode (set LLM_PROVIDER=gemini + GEMINI_API_KEY in Settings)');
   return stubScript(req);
@@ -232,36 +233,33 @@ function stubBatch(req: ScriptRequest, n: number): ScriptResult[] {
 }
 
 /**
- * Generate N script variations for a campaign to choose from. One Gemini call returns a JSON
- * array; falls back to distinct stub variations when no key is set.
+ * Generate N script variations for a campaign. With Gemini selected, an API failure or an
+ * unusable response PROPAGATES so the campaign fails with a clear reason (e.g. "Gemini: API
+ * key not valid") instead of silently returning look-alike templates. Templates are used only
+ * when Stub is explicitly selected (or no key is set).
  */
 export async function generateScriptBatch(req: ScriptRequest, n: number, cfg: ScriptConfig): Promise<ScriptResult[]> {
-  if (cfg.provider === 'gemini' && cfg.apiKey) {
-    try {
-      const prompt = [
-        systemFor(req.agent),
-        '',
-        ...briefLines(req),
-        '',
-        `Write ${n} DISTINCT scripts on this topic — different hooks and angles, each standalone, all in the style above.`,
-        'Return a strict JSON array of exactly ' + n + ' objects and nothing else:',
-        '[{"script": "<spoken script>", "caption": "<caption with 3-5 hashtags>"}, ...]',
-      ].join('\n');
-      const text = await geminiGenerate(prompt, cfg, 4000);
-      const match = text.match(/\[[\s\S]*\]/);
-      if (match) {
-        const arr = JSON.parse(match[0]) as { script?: string; caption?: string }[];
-        const results = arr
-          .filter((o) => o.script?.trim())
-          .map((o) => ({ script: o.script!.trim(), caption: (o.caption ?? '').trim(), model: cfg.model }));
-        if (results.length) return results.slice(0, n);
-      }
-      logger.warn('[content] Gemini batch returned no usable scripts; using stub');
-    } catch (err) {
-      logger.warn({ err: (err as Error).message }, '[content] Gemini batch failed; using stub');
-    }
+  if (cfg.provider !== 'gemini' || !cfg.apiKey) return stubBatch(req, n);
+
+  const prompt = [
+    systemFor(req.agent),
+    '',
+    ...briefLines(req),
+    '',
+    `Write ${n} DISTINCT scripts on this topic — different hooks and angles, each standalone, all in the style above.`,
+    'Return a strict JSON array of exactly ' + n + ' objects and nothing else:',
+    '[{"script": "<spoken script>", "caption": "<caption with 3-5 hashtags>"}, ...]',
+  ].join('\n');
+  const text = await geminiGenerate(prompt, cfg, 4000);
+  const match = text.match(/\[[\s\S]*\]/);
+  if (match) {
+    const arr = JSON.parse(match[0]) as { script?: string; caption?: string }[];
+    const results = arr
+      .filter((o) => o.script?.trim())
+      .map((o) => ({ script: o.script!.trim(), caption: (o.caption ?? '').trim(), model: cfg.model }));
+    if (results.length) return results.slice(0, n);
   }
-  return stubBatch(req, n);
+  throw new Error('Gemini returned no usable scripts');
 }
 
 /**
