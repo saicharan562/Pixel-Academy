@@ -59,6 +59,32 @@ const EnvSchema = z.object({
   GEMINI_API_KEY: z.string().optional(),
   LLM_PROVIDER: z.enum(['anthropic', 'openai', 'gemini', 'stub']).default('stub'),
   ANTHROPIC_API_KEY: z.string().optional(),
+
+  // ── Content agent (AI avatar videos) ──
+  // Script writer. Reuses GEMINI_API_KEY above; with GEMINI_API_KEY unset the writer
+  // falls back to a deterministic stub script so the whole pipeline is testable dry.
+  GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+  // HeyGen avatar-video provider. With HEYGEN_API_KEY unset, the renderer runs in stub
+  // mode (no real render) so the queue + review flow can be exercised end-to-end.
+  HEYGEN_API_KEY: z.string().optional(),
+  HEYGEN_AVATAR_ID: z.string().optional(), // your ready avatar's id (per-job override allowed)
+  HEYGEN_VOICE_ID: z.string().optional(), // HeyGen voice id (built-in or your cloned voice)
+  HEYGEN_DIMENSION_W: z.coerce.number().default(720), // 9:16 short-form default
+  HEYGEN_DIMENSION_H: z.coerce.number().default(1280),
+
+  // Publishing (§ Content Phase C). Provider chosen in Settings (DB overrides env). With
+  // `stub` (default) posting is logged only, so the schedule flow is testable with no keys.
+  PUBLISH_PROVIDER: z.enum(['stub', 'ayrshare', 'meta_youtube']).default('stub'),
+  AYRSHARE_API_KEY: z.string().optional(),
+  META_ACCESS_TOKEN: z.string().optional(), // long-lived IG/FB Graph token
+  META_IG_USER_ID: z.string().optional(), // Instagram Business account id
+  YOUTUBE_ACCESS_TOKEN: z.string().optional(), // OAuth access token for YouTube Data API
+
+  // Encryption key for secret app_settings values (API keys entered via the UI). Any
+  // string; a 32-byte AES key is derived from it. If unset, we derive from
+  // JWT_REFRESH_SECRET so encryption works out of the box (set this explicitly in prod
+  // to decouple key rotation from auth secrets).
+  SETTINGS_ENCRYPTION_KEY: z.string().optional(),
 });
 
 const parsed = EnvSchema.safeParse(process.env);

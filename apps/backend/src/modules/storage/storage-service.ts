@@ -1,4 +1,4 @@
-import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { env } from '../../config/env.js';
 
@@ -31,9 +31,25 @@ export async function presignUpload(
   return getSignedUrl(s3, cmd, { expiresIn: PUT_TTL_SECONDS });
 }
 
-export async function presignDownload(storageKey: string): Promise<string> {
+export async function presignDownload(storageKey: string, ttlSeconds: number = GET_TTL_SECONDS): Promise<string> {
   const cmd = new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: storageKey });
-  return getSignedUrl(s3, cmd, { expiresIn: GET_TTL_SECONDS });
+  return getSignedUrl(s3, cmd, { expiresIn: ttlSeconds });
+}
+
+/** Delete an object. Best-effort — used to clean up superseded/deleted content videos. */
+export async function deleteObject(storageKey: string): Promise<void> {
+  await s3.send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: storageKey }));
+}
+
+/**
+ * Server-side upload of bytes we already hold in memory (e.g. an MP4 fetched from HeyGen).
+ * Unlike presignUpload (client→bucket direct), this streams from the app server — used by
+ * background workers that produce files themselves.
+ */
+export async function putObject(storageKey: string, body: Buffer, contentType: string): Promise<void> {
+  await s3.send(
+    new PutObjectCommand({ Bucket: env.S3_BUCKET, Key: storageKey, Body: body, ContentType: contentType }),
+  );
 }
 
 /** Build a namespaced storage key. Keeps uploads partitioned by purpose + date. */
