@@ -48,6 +48,103 @@ export type Priority = (typeof PRIORITY)[number];
 export const RECURRENCE_FREQ = ['daily', 'weekly', 'monthly'] as const;
 export type RecurrenceFreq = (typeof RECURRENCE_FREQ)[number];
 
+// ───────────────────────── Content agent (AI avatar videos) ─────────────────────────
+/**
+ * Content job lifecycle for the AI avatar-video pipeline:
+ *   draft      → job created, script not yet generated
+ *   scripting  → Gemini writing the script
+ *   rendering  → HeyGen building the avatar video (async, polled)
+ *   review     → MP4 ready in object storage, awaiting human approve/reject
+ *   approved   → human approved; ready to publish
+ *   publishing → being pushed to social platforms
+ *   published  → live on the selected platforms
+ *   rejected   → human rejected; terminal unless regenerated
+ *   failed     → a pipeline step errored (see error field)
+ */
+export const CONTENT_STATUS = [
+  'draft', 'scripting', 'rendering', 'review', 'approved', 'publishing', 'published', 'rejected', 'failed',
+] as const;
+export type ContentStatus = (typeof CONTENT_STATUS)[number];
+
+/** Legal status moves — mirrors the task-guard transition pattern. */
+export const CONTENT_TRANSITIONS: Record<ContentStatus, readonly ContentStatus[]> = {
+  draft: ['scripting', 'failed'],
+  scripting: ['rendering', 'failed'],
+  rendering: ['review', 'failed'],
+  review: ['approved', 'rejected', 'failed'],
+  approved: ['publishing', 'failed'],
+  publishing: ['published', 'failed'],
+  published: [],
+  rejected: ['scripting'], // regenerate
+  failed: ['scripting'], // retry
+};
+
+/** Target social platforms for a piece of content. */
+export const CONTENT_PLATFORM = ['instagram', 'youtube'] as const;
+export type ContentPlatform = (typeof CONTENT_PLATFORM)[number];
+
+/**
+ * Content agents — the selectable "modes" of the studio. Each shapes how scripts are written
+ * (structure, tone, length) and is chosen per campaign / per video. Add a new agent by
+ * appending here + a prompt spec in the backend's gemini lib; everything else flows through.
+ */
+export const CONTENT_AGENT = ['social_reel', 'ad_video'] as const;
+export type ContentAgent = (typeof CONTENT_AGENT)[number];
+
+/** UI-facing metadata for each agent (label + one-liner). Prompt specifics live backend-side. */
+export const CONTENT_AGENT_META: Record<ContentAgent, { label: string; description: string }> = {
+  social_reel: {
+    label: 'Social Media Reels',
+    description: 'Short, value-first Reels/Shorts that grow reach and hook viewers fast.',
+  },
+  ad_video: {
+    label: 'Ad Videos',
+    description: 'Direct-response ad creatives built to convert — problem, offer, strong CTA.',
+  },
+};
+
+// ───────────────────────── Content campaigns (batch → pick → render → schedule) ─────────────────────────
+/** How a campaign was briefed. */
+export const CAMPAIGN_SOURCE = ['topic', 'landing'] as const;
+export type CampaignSource = (typeof CAMPAIGN_SOURCE)[number];
+
+/**
+ * Campaign lifecycle:
+ *   scripting     → writing the N script candidates (+ fetching the landing page if given)
+ *   scripts_ready → candidates written, awaiting the human to pick winners
+ *   producing     → at least one picked script is rendering/awaiting video review
+ *   scheduled     → at least one approved video is scheduled to post
+ *   done          → all picked videos published
+ *   failed        → script generation errored
+ */
+export const CAMPAIGN_STATUS = [
+  'scripting', 'scripts_ready', 'producing', 'scheduled', 'done', 'failed',
+] as const;
+export type CampaignStatus = (typeof CAMPAIGN_STATUS)[number];
+
+/** A single script candidate's state. Approving spawns a video (ContentJob). */
+export const SCRIPT_STATUS = ['proposed', 'approved', 'rejected'] as const;
+export type ScriptStatus = (typeof SCRIPT_STATUS)[number];
+
+/** How many script variations a campaign generates by default. */
+export const CAMPAIGN_DEFAULT_SCRIPT_COUNT = 10;
+
+// ───────────────────────── Scheduling & publishing ─────────────────────────
+/**
+ * Scheduled post lifecycle:
+ *   scheduled  → queued; a delayed job will fire at scheduledAt
+ *   publishing → the publisher is posting right now
+ *   posted     → live on the platform (externalId/Url set)
+ *   failed     → publish errored
+ *   canceled   → user canceled before it fired
+ */
+export const SCHEDULED_POST_STATUS = ['scheduled', 'publishing', 'posted', 'failed', 'canceled'] as const;
+export type ScheduledPostStatus = (typeof SCHEDULED_POST_STATUS)[number];
+
+/** Publishing backends, chosen in Settings. `stub` logs only (safe default, no keys). */
+export const PUBLISH_PROVIDER = ['stub', 'ayrshare', 'meta_youtube'] as const;
+export type PublishProvider = (typeof PUBLISH_PROVIDER)[number];
+
 export const SUPPLY_TYPE = ['intra_state', 'inter_state'] as const;
 export type SupplyType = (typeof SUPPLY_TYPE)[number];
 

@@ -4,6 +4,8 @@ import {
   ATTENDANCE_SOURCE, ATTENDANCE_STATUS, LEAVE_STATUS, TIMESHEET_STATUS, DEAL_STAGE,
   INVOICE_STATUS, PAYMENT_METHOD, EXPENSE_STATUS, CONTRACT_STATUS, TICKET_STATUS,
   TICKET_EVENT_TYPE, KB_STATUS, KB_AUDIENCE, RECURRENCE_FREQ,
+  CONTENT_STATUS, CONTENT_PLATFORM, CONTENT_AGENT, CAMPAIGN_STATUS, CAMPAIGN_DEFAULT_SCRIPT_COUNT,
+  PUBLISH_PROVIDER,
 } from './enums.js';
 
 /**
@@ -386,6 +388,152 @@ export const DealListQuerySchema = PaginationSchema.extend({
   search: z.string().trim().min(1).optional(),
 });
 export type DealListQuery = z.infer<typeof DealListQuerySchema>;
+
+// ───────────────────────── Content agent (AI avatar videos) ─────────────────────────
+/**
+ * Create a content job. The caller supplies a topic/brief; the pipeline (Gemini → HeyGen)
+ * fills in the script and video. `script` is optional — if provided, the script step is
+ * skipped and the given text is used verbatim (lets a human write/paste their own).
+ */
+export const CreateContentJobSchema = z.object({
+  topic: z.string().trim().min(3).max(500),
+  agent: z.enum(CONTENT_AGENT).default('social_reel'),
+  script: z.string().trim().max(5000).optional(),
+  platforms: z.array(z.enum(CONTENT_PLATFORM)).min(1).default(['instagram']),
+  /** Optional per-job overrides; fall back to env defaults when omitted. */
+  avatarId: z.string().trim().min(1).optional(),
+  voiceId: z.string().trim().min(1).optional(),
+  /** Free-form guidance for the script writer (tone, CTA, audience). */
+  brief: z.string().trim().max(2000).optional(),
+});
+export type CreateContentJobInput = z.infer<typeof CreateContentJobSchema>;
+
+export const ContentJobListQuerySchema = PaginationSchema.extend({
+  status: z.enum(CONTENT_STATUS).optional(),
+  search: z.string().trim().min(1).optional(),
+});
+export type ContentJobListQuery = z.infer<typeof ContentJobListQuerySchema>;
+
+/** Approve/reject a job that is in `review`. */
+export const ContentReviewSchema = z.object({
+  note: z.string().trim().max(1000).optional(),
+});
+export type ContentReviewInput = z.infer<typeof ContentReviewSchema>;
+
+// ───────────────────────── Content campaigns ─────────────────────────
+/**
+ * Create a campaign. Brief it EITHER with a topic (+ optional CTA) OR a landing-page URL —
+ * at least one is required. The agent writes `scriptCount` variations to choose from.
+ */
+export const CreateCampaignSchema = z
+  .object({
+    agent: z.enum(CONTENT_AGENT).default('social_reel'),
+    topic: z.string().trim().max(500).optional(),
+    cta: z.string().trim().max(300).optional(),
+    landingUrl: z.string().trim().url().max(2000).optional(),
+    // Structured brief questions (folded into the script-writer guidance).
+    audience: z.string().trim().max(300).optional(),
+    tone: z.string().trim().max(200).optional(),
+    goal: z.string().trim().max(300).optional(),
+    keyPoints: z.string().trim().max(1500).optional(),
+    brief: z.string().trim().max(2000).optional(),
+    platforms: z.array(z.enum(CONTENT_PLATFORM)).min(1).default(['instagram']),
+    scriptCount: z.number().int().min(1).max(20).default(CAMPAIGN_DEFAULT_SCRIPT_COUNT),
+  })
+  .strict()
+  .refine((v) => Boolean(v.topic?.length) || Boolean(v.landingUrl?.length), {
+    message: 'Provide a topic or a landing-page URL',
+    path: ['topic'],
+  });
+export type CreateCampaignInput = z.infer<typeof CreateCampaignSchema>;
+
+export const CampaignListQuerySchema = PaginationSchema.extend({
+  status: z.enum(CAMPAIGN_STATUS).optional(),
+  search: z.string().trim().min(1).optional(),
+});
+export type CampaignListQuery = z.infer<typeof CampaignListQuerySchema>;
+
+/** Approve one script candidate (spawns a video) or reject it. */
+export const ScriptDecisionSchema = z.object({
+  note: z.string().trim().max(1000).optional(),
+});
+export type ScriptDecisionInput = z.infer<typeof ScriptDecisionSchema>;
+
+/**
+ * Schedule an approved video to post. One call can target several platforms at the same time;
+ * the server creates one ScheduledPost per platform. `scheduledAt` is an ISO datetime; if in
+ * the past the post fires immediately.
+ */
+export const ScheduleContentSchema = z.object({
+  platforms: z.array(z.enum(CONTENT_PLATFORM)).min(1),
+  scheduledAt: z.string().datetime(),
+});
+export type ScheduleContentInput = z.infer<typeof ScheduleContentSchema>;
+
+/** Edit a proposed script candidate before approving it. */
+export const EditScriptSchema = z
+  .object({
+    script: z.string().trim().min(1).max(5000).optional(),
+    caption: z.string().trim().max(1000).optional(),
+  })
+  .strict()
+  .refine((v) => v.script !== undefined || v.caption !== undefined, { message: 'Nothing to update' });
+export type EditScriptInput = z.infer<typeof EditScriptSchema>;
+
+// ───────────────────────── App settings (content-agent config) ─────────────────────────
+/**
+ * Update the content-agent runtime config from the UI. Only provided fields change.
+ * For the two secret fields (API keys), send a new value to set it, or an empty string
+ * to clear it; omit the field to leave it untouched. Secrets are stored encrypted and
+ * never read back — the GET view returns only a "configured" flag + last-4.
+ */
+export const ContentSettingsSchema = z
+  .object({
+    llmProvider: z.enum(['gemini', 'stub']).optional(),
+    geminiApiKey: z.string().max(400).optional(),
+    geminiModel: z.string().trim().max(100).optional(),
+    heygenApiKey: z.string().max(400).optional(),
+    heygenAvatarId: z.string().trim().max(200).optional(),
+    heygenVoiceId: z.string().trim().max(200).optional(),
+    // Publishing
+    publishProvider: z.enum(PUBLISH_PROVIDER).optional(),
+    ayrshareApiKey: z.string().max(400).optional(),
+    metaAccessToken: z.string().max(1000).optional(),
+    metaIgUserId: z.string().trim().max(100).optional(),
+    youtubeAccessToken: z.string().max(2000).optional(),
+  })
+  .strict();
+export type ContentSettingsInput = z.infer<typeof ContentSettingsSchema>;
+
+/** Where an effective value comes from — DB setting wins over env, else unset. */
+export type SettingSource = 'db' | 'env' | 'none';
+
+/** Masked status of one secret setting (never carries the actual value). */
+export interface SecretSettingView {
+  configured: boolean;
+  last4: string | null;
+  source: SettingSource;
+}
+
+/** GET /settings/content response — safe to send to the browser. */
+export interface ContentSettingsView {
+  llmProvider: 'gemini' | 'stub';
+  geminiModel: string;
+  heygenAvatarId: string;
+  heygenVoiceId: string;
+  geminiApiKey: SecretSettingView;
+  heygenApiKey: SecretSettingView;
+  /** True once a HeyGen key + avatar id are both present (real renders will run). */
+  renderReady: boolean;
+  // Publishing
+  publishProvider: 'stub' | 'ayrshare' | 'meta_youtube';
+  metaIgUserId: string;
+  ayrshareApiKey: SecretSettingView;
+  metaAccessToken: SecretSettingView;
+  youtubeAccessToken: SecretSettingView;
+  /** True once the selected publish provider has the credentials it needs. */
+  publishReady: boolean;
+}
 
 // ───────────────────────── Invoices (GST) ─────────────────────────
 /**

@@ -98,10 +98,18 @@ export const PERMISSIONS = {
   KB_DELETE: 'kb.delete',
   // AI Assistant
   AI_USE: 'ai.use',
+  // Content agent (AI avatar videos)
+  CONTENT_VIEW: 'content.view',
+  CONTENT_CREATE: 'content.create',
+  CONTENT_APPROVE: 'content.approve',
+  CONTENT_DELETE: 'content.delete',
   // Reports
   REPORT_VIEW: 'report.view',
   // Audit
   AUDIT_VIEW: 'audit.view',
+  // App settings (runtime config: content-agent keys, etc.) — Admin only
+  SETTINGS_VIEW: 'settings.view',
+  SETTINGS_MANAGE: 'settings.manage',
 } as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -134,6 +142,7 @@ export const ROLE_PERMISSION_SEED: Record<string, PermissionKey[]> = {
     P.NOTIFICATION_VIEW,
     P.KB_VIEW, P.KB_CREATE, P.KB_EDIT,
     P.AI_USE,
+    P.CONTENT_VIEW, P.CONTENT_CREATE, P.CONTENT_APPROVE, P.CONTENT_DELETE,
     P.REPORT_VIEW,
     P.AUDIT_VIEW, // V(team actions) [ASSUMPTION]
   ],
@@ -153,6 +162,7 @@ export const ROLE_PERMISSION_SEED: Record<string, PermissionKey[]> = {
     P.NOTIFICATION_VIEW,
     P.KB_VIEW,
     P.AI_USE,
+    P.CONTENT_VIEW, P.CONTENT_CREATE, // may draft/generate; approval stays with Manager/Admin
     P.REPORT_VIEW,
   ],
 
