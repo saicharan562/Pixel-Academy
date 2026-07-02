@@ -43,6 +43,9 @@ export const QUEUE_NAMES = {
   SCHEDULED_REPORTS: 'scheduled-reports',
   CALENDAR_WATCH_RENEW: 'calendar-watch-renew',
   LEAVE_ROLLOVER: 'leave-balance-rollover',
+  CONTENT_RENDER: 'content-render',
+  CAMPAIGN_SCRIPTS: 'campaign-scripts',
+  SCHEDULED_POST: 'scheduled-post',
 } as const;
 
 export const emailQueue = new Queue(QUEUE_NAMES.EMAIL, {
@@ -59,4 +62,79 @@ export interface EmailJob {
 
 export async function enqueueEmail(job: EmailJob) {
   await emailQueue.add('send', job);
+}
+
+/**
+ * Content-render queue — drives the AI avatar-video pipeline (script → HeyGen → store → review).
+ * A render can take minutes, so it lives off the request path. The job carries only the
+ * ContentJob id; the worker loads the row and walks it through CONTENT_STATUS.
+ */
+export const contentRenderQueue = new Queue(QUEUE_NAMES.CONTENT_RENDER, {
+  connection: bullConnection,
+  // Renders are long + externally rate-limited: fewer attempts, longer backoff than the default.
+  defaultJobOptions: {
+    attempts: 3,
+    backoff: { type: 'exponential' as const, delay: 15_000 },
+    removeOnComplete: { age: 24 * 3600, count: 500 },
+    removeOnFail: false,
+  },
+});
+
+export interface ContentRenderJob {
+  contentJobId: string;
+}
+
+export async function enqueueContentRender(job: ContentRenderJob) {
+  // NB: do NOT pin jobId to contentJobId. BullMQ ignores an add() whose jobId matches a
+  // still-retained job (completed jobs live 24h, failed jobs are kept), which would make
+  // Regenerate a silent no-op. A fresh auto-id per enqueue lets the same ContentJob re-run.
+  await contentRenderQueue.add('render', job);
+}
+
+/**
+ * Campaign-scripts queue — writes the N script candidates for a campaign (and fetches the
+ * landing page first, if the campaign was briefed with a URL). Text-only, so it's cheap and
+ * fast relative to the render queue.
+ */
+export const campaignScriptsQueue = new Queue(QUEUE_NAMES.CAMPAIGN_SCRIPTS, {
+  connection: bullConnection,
+  defaultJobOptions: {
+    attempts: 3,
+    backoff: { type: 'exponential' as const, delay: 5000 },
+    removeOnComplete: { age: 24 * 3600, count: 500 },
+    removeOnFail: false,
+  },
+});
+
+export interface CampaignScriptsJob {
+  campaignId: string;
+}
+
+export async function enqueueCampaignScripts(job: CampaignScriptsJob) {
+  await campaignScriptsQueue.add('scripts', job);
+}
+
+/**
+ * Scheduled-post queue — fires a publish at a chosen time via a BullMQ delayed job. The job
+ * carries only the ScheduledPost id; the worker re-checks status at fire time (so a cancel
+ * before firing is respected).
+ */
+export const scheduledPostQueue = new Queue(QUEUE_NAMES.SCHEDULED_POST, {
+  connection: bullConnection,
+  defaultJobOptions: {
+    attempts: 3,
+    backoff: { type: 'exponential' as const, delay: 30_000 },
+    removeOnComplete: { age: 7 * 24 * 3600, count: 1000 },
+    removeOnFail: false,
+  },
+});
+
+export interface ScheduledPostJob {
+  scheduledPostId: string;
+}
+
+/** Enqueue a publish to fire at `scheduledAt` (fires immediately if that's in the past). */
+export async function enqueueScheduledPost(scheduledPostId: string, scheduledAt: Date) {
+  const delay = Math.max(0, scheduledAt.getTime() - Date.now());
+  await scheduledPostQueue.add('publish', { scheduledPostId }, { delay });
 }

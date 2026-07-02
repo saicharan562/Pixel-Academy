@@ -25,6 +25,9 @@ import { timesheetsRouter } from './modules/timesheets/timesheets-routes.js';
 import { ticketsRouter } from './modules/tickets/tickets-routes.js';
 import { kbRouter } from './modules/kb/kb-routes.js';
 import { dealsRouter } from './modules/deals/deals-routes.js';
+import { contentRouter } from './modules/content/content-routes.js';
+import { campaignsRouter } from './modules/campaigns/campaigns-routes.js';
+import { settingsRouter } from './modules/settings/settings-routes.js';
 import { reportsRouter } from './modules/reports/reports-routes.js';
 
 /**
@@ -66,6 +69,9 @@ export function createApp(): Express {
   app.use('/tickets', ticketsRouter);
   app.use('/kb', kbRouter);
   app.use('/deals', dealsRouter);
+  app.use('/content', contentRouter);
+  app.use('/campaigns', campaignsRouter);
+  app.use('/settings', settingsRouter);
   app.use('/reports', reportsRouter);
 
   // 404 for unmatched routes → uniform contract via the error handler.
