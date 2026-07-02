@@ -767,6 +767,130 @@ model SalaryRecord {
   @@map("salary_records")
 }
 
+/// Content agent job — one AI avatar video from topic → script → HeyGen render → review → publish.
+/// The pipeline runs on the `content-render` BullMQ queue; status walks CONTENT_STATUS.
+/// Actor ids are stored as plain UUIDs (audit_logs carries the full trail); no FK to keep
+/// the model self-contained.
+model ContentJob {
+  id               String    @id @db.Uuid
+  topic            String
+  agentType        String    @default("social_reel") @map("agent_type") // CONTENT_AGENT
+  brief            String? // optional guidance for the script writer (tone, CTA, audience)
+  script           String? // generated (or human-supplied) script
+  status           String    @default("draft") // CONTENT_STATUS
+  platforms        String[] // target platforms: instagram | youtube
+  // HeyGen render tracking
+  avatarId         String?   @map("avatar_id")
+  voiceId          String?   @map("voice_id")
+  heygenVideoId    String?   @map("heygen_video_id")
+  // Output — object-storage key + a caption for the post
+  videoStorageKey  String?   @map("video_storage_key")
+  caption          String?
+  // Publish tracking (Phase 3) — per-platform result ids as JSON
+  publishResult    Json?     @map("publish_result")
+  // Review + lifecycle
+  reviewNote       String?   @map("review_note")
+  error            String?
+  // Campaign linkage (§ Content campaigns). A video spawned from an approved script
+  // candidate carries the campaign + candidate it came from; standalone jobs leave these null.
+  campaignId        String?  @map("campaign_id") @db.Uuid
+  scriptCandidateId String?  @map("script_candidate_id") @db.Uuid
+  createdByUserId  String    @map("created_by_user_id") @db.Uuid
+  reviewedByUserId String?   @map("reviewed_by_user_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz
+
+  @@index([status], name: "idx_contentjob_status")
+  @@index([createdByUserId], name: "idx_contentjob_creator")
+  @@index([campaignId], name: "idx_contentjob_campaign")
+  @@map("content_jobs")
+}
+
+/// Content campaign — the "game" brief. From a topic+CTA OR a landing-page URL, the agent
+/// writes N script candidates; the human picks winners, which each spawn a ContentJob video.
+/// Runs on the `campaign-scripts` BullMQ queue.
+model ContentCampaign {
+  id              String    @id @db.Uuid
+  source          String // 'topic' | 'landing'
+  agentType       String    @default("social_reel") @map("agent_type") // CONTENT_AGENT
+  topic           String?
+  cta             String?
+  landingUrl      String?   @map("landing_url")
+  brief           String? // derived/extra guidance handed to the script writer
+  platforms       String[] // default post targets: instagram | youtube
+  scriptCount     Int       @default(10) @map("script_count")
+  status          String    @default("scripting") // CAMPAIGN_STATUS
+  error           String?
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz
+
+  candidates ScriptCandidate[]
+
+  @@index([status], name: "idx_campaign_status")
+  @@index([createdByUserId], name: "idx_campaign_creator")
+  @@map("content_campaigns")
+}
+
+/// One of the N script variations proposed for a campaign. Approving a candidate spawns a
+/// ContentJob video (SCRIPT_STATUS: proposed → approved | rejected).
+model ScriptCandidate {
+  id         String   @id @db.Uuid
+  campaignId String   @map("campaign_id") @db.Uuid
+  idx        Int // 1-based position in the batch
+  script     String
+  caption    String?
+  model      String   @default("stub") // which writer produced it: 'stub' or a Gemini model id
+  status     String   @default("proposed") // SCRIPT_STATUS
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  campaign ContentCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId], name: "idx_scriptcandidate_campaign")
+  @@map("script_candidates")
+}
+
+/// Scheduled social post — one approved video queued to publish to one platform at a time.
+/// A delayed BullMQ job (`scheduled-post`) fires at scheduledAt and hands off to the active
+/// publisher (stub | ayrshare | meta_youtube). Status walks SCHEDULED_POST_STATUS.
+model ScheduledPost {
+  id              String    @id @db.Uuid
+  contentJobId    String    @map("content_job_id") @db.Uuid
+  campaignId      String?   @map("campaign_id") @db.Uuid
+  platform        String // instagram | youtube
+  scheduledAt     DateTime  @map("scheduled_at") @db.Timestamptz
+  status          String    @default("scheduled") // SCHEDULED_POST_STATUS
+  provider        String? // which publisher ran: stub | ayrshare | meta_youtube
+  externalId      String?   @map("external_id") // post/video id returned by the platform
+  externalUrl     String?   @map("external_url")
+  error           String?
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([contentJobId], name: "idx_scheduledpost_job")
+  @@index([campaignId], name: "idx_scheduledpost_campaign")
+  @@index([status], name: "idx_scheduledpost_status")
+  @@map("scheduled_posts")
+}
+
+/// App settings — key/value store for runtime configuration set from the UI (e.g. the
+/// content agent's LLM/HeyGen keys). Secret values are AES-256-GCM encrypted at rest and
+/// are NEVER returned to the client in plaintext (the API returns only a "configured" flag
+/// + last-4). DB values override env at runtime.
+model AppSetting {
+  key       String   @id
+  value     String // plaintext for non-secret keys; ciphertext (iv:tag:data) for secrets
+  isSecret  Boolean  @default(false) @map("is_secret")
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  updatedBy String?  @map("updated_by") @db.Uuid
+
+  @@map("app_settings")
+}
+
 /// Staff role profile — job description: daily/weekly tasks, KPIs, deliverables.
 model StaffProfile {
   id           String   @id @db.Uuid
