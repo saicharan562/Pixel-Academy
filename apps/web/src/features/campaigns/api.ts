@@ -27,6 +27,8 @@ export interface ScriptCandidate {
   script: string;
   caption: string | null;
   model: string; // 'stub' template, or a Gemini model id
+  qaScore: number | null; // 0-100 auto QA score
+  qaNotes: string | null; // one-line reason
   status: ScriptStatus;
 }
 

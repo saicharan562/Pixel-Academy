@@ -3,7 +3,7 @@ import { bullConnection, QUEUE_NAMES, type CampaignScriptsJob } from './queues.j
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { uuidv7 } from '../lib/uuid.js';
-import { generateScriptBatch, deriveBriefFromPage } from '../lib/gemini.js';
+import { generateScriptBatch, scoreScriptBatch, deriveBriefFromPage } from '../lib/gemini.js';
 import { fetchPageText } from '../lib/landing-page.js';
 import { resolveContentConfig } from '../lib/app-settings.js';
 import { pushToUser } from '../realtime/io.js';
@@ -52,9 +52,13 @@ export function startCampaignScriptsWorker() {
 
       // Write N distinct candidates in the campaign's agent style (prompt = Settings override or default).
       const agent = campaign.agentType as ContentAgent;
-      const batch = await generateScriptBatch(
-        { topic, agent, system: cfg.agentPrompts[agent], cta: cta || undefined, brief: campaign.brief ?? undefined },
-        campaign.scriptCount,
+      const scriptReq = { topic, agent, system: cfg.agentPrompts[agent], cta: cta || undefined, brief: campaign.brief ?? undefined };
+      const batch = await generateScriptBatch(scriptReq, campaign.scriptCount, scriptCfg);
+
+      // Auto QA score (LLM-as-judge) — best-effort; never blocks the batch.
+      const scores = await scoreScriptBatch(
+        batch.map((b) => ({ script: b.script, caption: b.caption })),
+        scriptReq,
         scriptCfg,
       );
 
@@ -68,6 +72,8 @@ export function startCampaignScriptsWorker() {
           script: b.script,
           caption: b.caption || null,
           model: b.model, // 'stub' or the Gemini model id — surfaced in the UI
+          qaScore: scores[i]?.score ?? null,
+          qaNotes: scores[i]?.notes ?? null,
           status: 'proposed',
         })),
       });

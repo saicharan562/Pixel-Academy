@@ -56,7 +56,7 @@ export async function getCampaign(principal: AuthPrincipal, id: string) {
     prisma.scriptCandidate.findMany({
       where: { campaignId: id },
       orderBy: { idx: 'asc' },
-      select: { id: true, idx: true, script: true, caption: true, model: true, status: true },
+      select: { id: true, idx: true, script: true, caption: true, model: true, qaScore: true, qaNotes: true, status: true },
     }),
     prisma.contentJob.findMany({
       where: { campaignId: id, deletedAt: null },

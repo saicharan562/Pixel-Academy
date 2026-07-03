@@ -97,9 +97,29 @@ export function CampaignDetailPage() {
         ) : c.status === 'failed' ? (
           <ErrorNote message={c.error || 'Script generation failed'} />
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {c.candidates.map((s) => <ScriptCard key={s.id} campaignId={id} s={s} canApprove={can(PERMISSIONS.CONTENT_APPROVE)} canEdit={can(PERMISSIONS.CONTENT_CREATE)} />)}
-          </div>
+          (() => {
+            // Auto-rank: highest QA score first; the top scorer gets a "Top pick" badge.
+            const ranked = [...c.candidates].sort((a, b) => (b.qaScore ?? -1) - (a.qaScore ?? -1));
+            const scored = ranked.filter((s) => s.qaScore != null);
+            const topId = scored.length && ranked[0].qaScore != null ? ranked[0].id : null;
+            const weakBatch = scored.length > 0 && scored.every((s) => (s.qaScore ?? 0) < 75);
+            return (
+              <>
+                {weakBatch && can(PERMISSIONS.CONTENT_CREATE) && (
+                  <div className="mb-3 flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/[0.06] p-3 text-sm text-content">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+                    <span>Every script scored below 75. None are strong yet — <strong>Regenerate</strong> for a better batch, or edit the best one.</span>
+                  </div>
+                )}
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {ranked.map((s) => (
+                    <ScriptCard key={s.id} campaignId={id} s={s} isTop={s.id === topId}
+                      canApprove={can(PERMISSIONS.CONTENT_APPROVE)} canEdit={can(PERMISSIONS.CONTENT_CREATE)} />
+                  ))}
+                </div>
+              </>
+            );
+          })()
         )}
         {can(PERMISSIONS.CONTENT_CREATE) && (c.status === 'scripts_ready' || c.status === 'failed') && (
           <div className="mt-3"><RegenBtn id={id} /></div>
@@ -157,8 +177,12 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function ScriptCard({ campaignId, s, canApprove, canEdit }: {
-  campaignId: string; s: ScriptCandidate; canApprove: boolean; canEdit: boolean;
+function scoreTone(score: number): Tone {
+  return score >= 75 ? 'green' : score >= 50 ? 'amber' : 'red';
+}
+
+function ScriptCard({ campaignId, s, canApprove, canEdit, isTop }: {
+  campaignId: string; s: ScriptCandidate; canApprove: boolean; canEdit: boolean; isTop: boolean;
 }) {
   const toast = useToast();
   const approve = useApproveScript(campaignId);
@@ -186,10 +210,20 @@ function ScriptCard({ campaignId, s, canApprove, canEdit }: {
   }
 
   return (
-    <motion.div layout className={`rounded-xl border p-4 ${s.status === 'rejected' ? 'border-line bg-surface-2/30 opacity-60' : 'border-line bg-surface-2'}`}>
-      <div className="mb-2 flex items-center justify-between">
-        <span className="text-2xs font-medium uppercase tracking-wider text-content-tertiary">Script #{s.idx}</span>
+    <motion.div layout className={`rounded-xl border p-4 ${
+      s.status === 'rejected' ? 'border-line bg-surface-2/30 opacity-60'
+        : isTop ? 'border-success/40 bg-surface-2' : 'border-line bg-surface-2'}`}>
+      <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
+          <span className="text-2xs font-medium uppercase tracking-wider text-content-tertiary">Script #{s.idx}</span>
+          {isTop && s.status === 'proposed' && <Badge tone="green">★ Top pick</Badge>}
+        </div>
+        <div className="flex items-center gap-1.5">
+          {s.qaScore != null && (
+            <span title={s.qaNotes ?? ''} className="cursor-help">
+              <Badge tone={scoreTone(s.qaScore)}>QA {s.qaScore}</Badge>
+            </span>
+          )}
           <Badge tone={s.model === 'stub' ? 'amber' : 'blue'}>{s.model === 'stub' ? 'Template' : 'AI'}</Badge>
           <Badge tone={tone} dot>{titleCase(s.status)}</Badge>
         </div>
@@ -208,6 +242,7 @@ function ScriptCard({ campaignId, s, canApprove, canEdit }: {
         <>
           <p className="whitespace-pre-wrap text-sm text-content">{s.script}</p>
           {s.caption && <p className="mt-2 border-t border-line pt-2 text-xs text-content-tertiary">{s.caption}</p>}
+          {s.qaNotes && <p className="mt-2 text-2xs italic text-content-tertiary">QA: {s.qaNotes}</p>}
           {s.status === 'proposed' && (
             <div className="mt-3 flex justify-end gap-2">
               {canEdit && <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>Edit</Button>}

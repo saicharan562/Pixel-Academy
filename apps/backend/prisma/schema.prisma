@@ -849,6 +849,8 @@ model ScriptCandidate {
   script     String
   caption    String?
   model      String   @default("stub") // which writer produced it: 'stub' or a Gemini model id
+  qaScore    Int?     @map("qa_score") // 0-100 LLM-as-judge quality score (null if not scored)
+  qaNotes    String?  @map("qa_notes") // one-line reason for the score
   status     String   @default("proposed") // SCRIPT_STATUS
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz

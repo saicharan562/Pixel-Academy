@@ -330,6 +330,59 @@ export async function generateScriptBatch(req: ScriptRequest, n: number, cfg: Sc
   throw new Error('Gemini returned no usable scripts');
 }
 
+export interface ScriptScore {
+  score: number | null; // 0-100, null if scoring unavailable
+  notes: string | null;
+}
+
+/**
+ * LLM-as-judge QA score for a batch of scripts — the automated version of the human QA rubric.
+ * Best-effort: on any failure (or no key) it returns nulls so scoring never blocks generation.
+ * One call scores the whole batch. Hook is weighted heaviest; templates/AI-slop score low.
+ */
+export async function scoreScriptBatch(
+  items: { script: string; caption: string }[],
+  req: ScriptRequest,
+  cfg: ScriptConfig,
+): Promise<ScriptScore[]> {
+  if (cfg.provider !== 'gemini' || !cfg.apiKey || items.length === 0) {
+    return items.map(() => ({ score: null, notes: null }));
+  }
+  try {
+    const rubric = [
+      'You are a ruthless short-form video QA editor (IG Reels + YouTube Shorts) with 100M+ views. Score each script 0-100 for how it will PERFORM if posted. Be harsh — "good enough" is ~70, generic AI slop is under 40.',
+      'Weight: HOOK (first line stops the scroll, ≤8 words, viewer-first, opens a loop) = 50% of the score. Then: retention/pacing (no filler), specificity (real numbers/steps), a single earned CTA tied to a payoff, length fit, human/native feel (any markdown asterisks, "Here\'s what nobody tells you", "most people", generic hype = heavy penalty), audience match, and a caption that opens with its own hook + niche hashtags.',
+      req.brief ? `Audience/brief: ${req.brief}` : '',
+      `Topic: ${req.topic}.`,
+      'For each numbered script below, return its integer score and a SHORT reason of at most 12 words (the single biggest weakness).',
+      '',
+      ...items.map((it, i) => `#${i + 1} SCRIPT: ${it.script}\n#${i + 1} CAPTION: ${it.caption}`),
+      '',
+      `Return a strict JSON array of exactly ${items.length} objects in order, nothing else:`,
+      '[{"score": <0-100 int>, "notes": "<one-line reason>"}, ...]',
+    ].filter(Boolean).join('\n');
+    const text = await geminiGenerate(rubric, cfg, 3000);
+    // Salvage each complete {score, notes} object individually — tolerant of a truncated array.
+    const objs = text.match(/\{[^{}]*?"score"[\s\S]*?\}/g) ?? [];
+    const parsed = objs
+      .map((o) => { try { return JSON.parse(o) as { score?: unknown; notes?: unknown }; } catch { return null; } })
+      .filter((x): x is { score?: unknown; notes?: unknown } => x !== null);
+    if (parsed.length) {
+      return items.map((_, i) => {
+        const s = parsed[i];
+        const n = Number(s?.score);
+        const score = Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : null;
+        const notes = typeof s?.notes === 'string' ? s.notes.trim() : null;
+        return { score, notes };
+      });
+    }
+    logger.warn({ sample: text.slice(0, 120) }, '[content] script scoring returned no usable JSON; leaving unscored');
+  } catch (err) {
+    logger.warn({ err: (err as Error).message }, '[content] script scoring failed; leaving unscored');
+  }
+  return items.map(() => ({ score: null, notes: null }));
+}
+
 /**
  * Derive a {topic, cta} brief from landing-page text so a campaign can be created from a URL.
  * Stub fallback: use the first sentence as the topic.
