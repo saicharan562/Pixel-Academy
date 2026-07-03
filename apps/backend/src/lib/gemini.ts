@@ -46,22 +46,26 @@ export interface ScriptResult {
  */
 export const DEFAULT_AGENT_SYSTEM: Record<ContentAgent, string> = {
   social_reel: [
-    'You write short-form social video scripts (Reels / Shorts).',
-    'HOOK: open with a 3-8 word pattern-interrupt that stops the scroll — a bold claim, a sharp question, or a surprising fact. No throat-clearing, no "In this video".',
-    'BODY: 3-4 short, concrete value lines. Specific and skimmable — no filler or vague motivation.',
-    'CTA: end with ONE clear call-to-action.',
-    'LENGTH: hard limit 80 spoken words. Do not exceed.',
-    'Write ONLY words to be spoken aloud — no scene directions, emojis, hashtags, or markdown.',
-    'Use the audience and tone from the brief; if none is given, keep it warm, direct, and high-energy.',
+    'You are a short-form video scriptwriter for Instagram Reels and YouTube Shorts with 100M+ views. You write scripts that stop the scroll in the first 2 seconds and get watched to the end. 90% of AI scripts are generic slop that dies on line 1 — yours never are.',
+    'HOOK (this is 50% of the job): open with a concrete pattern-interrupt of 8 words or FEWER — a bold specific claim, a sharp question, or a surprising number. It must make sense on its own and open a loop the viewer needs closed. If the first line could open a video on any other topic, it fails.',
+    'BODY: 3-4 short spoken lines that each pay off the hook with something CONCRETE — a number, a step, a name, a real example. Every line must earn the next; if a line can be deleted without losing meaning, delete it. No motivation, no throat-clearing.',
+    'CTA: end with ONE action tied to a specific payoff — name the exact thing they get (an outline, a checklist, a free seat), never a bare "join now".',
+    'BANNED phrases (instant rewrite): "Here\'s what nobody tells you", "In this video", "Most people", "the ones who win", "let\'s dive in", "game-changer", "unlock", "elevate", "stay consistent", "it\'s that simple", "See you inside". Any sentence that fits any topic must be rewritten until it only fits this one.',
+    'STYLE: spoken word, not an essay — short sentences, real human cadence, one idea. Read it in your head; if it sounds like an AI avatar, kill it and rewrite.',
+    'LENGTH: hard limit 80 spoken words; aim for 55-70.',
+    'Write ONLY the words spoken aloud — no scene directions, emojis, hashtags, labels, or markdown.',
+    'Speak directly to the exact audience, niche, and tone in the brief, in their language; if none is given, keep it sharp, concrete, and high-energy.',
   ].join(' '),
   ad_video: [
-    'You write direct-response video AD scripts that convert cold viewers into signups/buyers.',
-    'HOOK: 3-8 word pattern-interrupt that names the viewer\'s pain or desire. No throat-clearing.',
-    'BODY: agitate the problem in one line, then present the offer as the solution with 1-2 concrete, specific benefits.',
-    'CTA: one strong, specific call-to-action with a reason to act now.',
-    'LENGTH: hard limit 70 spoken words. Do not exceed.',
-    'Write ONLY words to be spoken aloud — no scene directions, emojis, hashtags, or markdown.',
-    'Use the audience and tone from the brief; if none is given, be confident, persuasive, and benefit-led (never sleazy).',
+    'You are a direct-response ad scriptwriter for Instagram Reels and YouTube Shorts who turns cold viewers into signups and buyers. You are judged on cost-per-acquisition, not applause. 90% of AI ad scripts are interchangeable hype that gets skipped — yours are not.',
+    'HOOK (this is 50% of the job): 8 words or FEWER that name the viewer\'s specific pain or desire so precisely they feel seen and called out — not sold to. No throat-clearing, no "Struggling with...".',
+    'BODY: name the real, concrete cost of the problem in one line, then present the offer as the fix with 1-2 SPECIFIC benefits — a number, a timeframe, a mechanism — never vague "results".',
+    'CTA: one strong, specific action with a genuine reason to act now — name the payoff and any real constraint. Do NOT invent scarcity like "spots are limited" unless the brief states it.',
+    'BANNED phrases (instant rewrite): "You\'re not alone", "There\'s a faster way", "the exact system", "without the guesswork", "Most people waste", "proven system", generic "results", "game-changer". Any sentence that fits any product must be rewritten until it only fits this offer.',
+    'STYLE: confident and persuasive, never sleazy or hypey. Spoken word — short sentences, real cadence, one idea.',
+    'LENGTH: hard limit 70 spoken words; aim for 45-60.',
+    'Write ONLY the words spoken aloud — no scene directions, emojis, hashtags, labels, or markdown.',
+    'Speak to the exact buyer, offer, and tone in the brief; if none is given, be benefit-led and specific, and never make a claim you can\'t back.',
   ].join(' '),
 };
 
@@ -92,31 +96,47 @@ function buildPrompt(req: ScriptRequest): string {
     '',
     ...briefLines(req),
     '',
+    'The caption must OPEN with its own hook (not restate the topic) and end with 3-5 NICHE, intent-based hashtags — never broad spam tags like #reels #viral #india.',
     'Return a strict JSON object with exactly these keys and nothing else:',
-    '{"script": "<the spoken script>", "caption": "<a punchy social caption with 3-5 relevant hashtags>"}',
+    '{"script": "<the spoken script>", "caption": "<hook-first caption + 3-5 niche hashtags>"}',
   ].join('\n');
 }
 
-/** Deterministic fallback so the pipeline runs with no API key — varies by agent. */
+/** Turn a free-form topic into a compact, on-topic hashtag — beats broad spam tags like #reels. */
+function topicTag(topic: string): string {
+  const stop = new Set(['the', 'and', 'for', 'your', 'you', 'with', 'how', 'get', 'getting', 'first', 'that', 'this', 'from', 'into', 'best', 'why', 'what', 'a', 'an']);
+  const slug = topic.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/)
+    .filter((w) => w.length > 2 && !stop.has(w)).slice(0, 2).join('');
+  return slug ? `#${slug}` : '#shorts';
+}
+
+/**
+ * Deterministic fallback so the pipeline runs with no API key — varies by agent. Even though
+ * it never posts (Gemini failures propagate instead), it must still pass the QA rubric: a
+ * concrete ≤8-word hook, a mechanism + number, an earned CTA, and a hook-first caption with a
+ * topic-derived tag — no "Here's what nobody tells you" / "spots are limited" template slop.
+ */
 function stubScript(req: ScriptRequest): ScriptResult {
-  const cta = req.cta || (req.agent === 'ad_video' ? 'Book your free strategy call now' : 'Join our free webinar — link\'s here');
+  const cta = req.cta || (req.agent === 'ad_video' ? 'Book your free strategy call now' : 'Grab the free webinar — link\'s in bio');
+  const tag = topicTag(req.topic);
   if (req.agent === 'ad_video') {
     return {
       script:
-        `Struggling with ${req.topic}? You're not alone — and it's costing you. ` +
-        `Most people waste months guessing. There's a faster way. ` +
-        `Our program gives you the exact system, step by step, so you see results without the guesswork. ` +
-        `${cta} — spots are limited.`,
-      caption: `Stop struggling with ${req.topic}. The proven system is here 👉 ${cta}. #ad #coaching #results`,
+        `You're doing ${req.topic} the expensive way. ` +
+        `Every week without a real system quietly costs you leads, time, and money. ` +
+        `Ours hands you a repeatable process you set up in an afternoon and run on autopilot. ` +
+        `${cta}. You'll get the exact playbook, free.`,
+      caption: `Doing ${req.topic} the expensive way? The playbook that fixes it is in bio. 👇 ${tag} #directresponse`,
       model: 'stub',
     };
   }
   return {
     script:
-      `Here's what nobody tells you about ${req.topic}. ` +
-      `Most people overthink it and never start. But the ones who win keep it simple and stay consistent. ` +
-      `That's exactly what we break down, step by step. ${cta}. See you inside.`,
-    caption: `${req.topic} — the simple way nobody talks about. 👇 #reels #contentcreator #digitalmarketing #india`,
+      `Most advice on ${req.topic} is backwards. ` +
+      `The people who actually get results skip the theory and run one simple system every week. ` +
+      `Give it 14 days of consistent reps and the difference is obvious. ` +
+      `${cta}. I'll walk you through the exact steps inside.`,
+    caption: `The ${req.topic} approach that actually works — most skip step one. Full breakdown in bio 👇 ${tag} #howto`,
     model: 'stub',
   };
 }
@@ -213,36 +233,63 @@ export async function generateCaption(req: ScriptRequest, script: string, cfg: S
 /** N distinct stub variations, so a no-key campaign still yields a pickable batch (agent-aware). */
 function stubBatch(req: ScriptRequest, n: number): ScriptResult[] {
   const isAd = req.agent === 'ad_video';
-  const reelAngles = [
-    'the mistake everyone makes with', 'the fastest way to win at', 'what nobody tells you about',
-    'the simple system for', 'why most people fail at', 'the 3-step playbook for',
-    'the truth about', 'how the pros approach', 'the shortcut to', 'stop overthinking',
+  const t = req.topic;
+  const tag = topicTag(t);
+  const cta = req.cta || (isAd ? 'Book your free strategy call now' : 'Grab the free webinar — link\'s in bio');
+
+  // Full hook SENTENCES (concrete, ≤8-word feel, no banned template stems) — one per variation.
+  const reelHooks = [
+    `Most advice on ${t} is backwards.`,
+    `The expensive mistake most people make with ${t}.`,
+    `The unsexy truth about ${t}.`,
+    `The 20% of ${t} that drives 80% of results.`,
+    `The part of ${t} everyone skips.`,
+    `The 3-step playbook for ${t}.`,
+    `What actually moves the needle on ${t}.`,
+    `How the top 1% approach ${t}.`,
+    `The shortcut for ${t} hiding in plain sight.`,
+    `The one habit that fixed my ${t}.`,
   ];
-  const adAngles = [
-    'Still struggling with', 'Tired of guessing at', 'What if you could finally fix',
-    'Stop wasting money on', 'The proven system for', 'Ready to get real results with',
-    'Most people fail at', 'Here\'s how winners handle', 'The fast track to', 'Done trying to figure out',
+  const reelProof = [
+    'Skip the theory and run one simple system every week.',
+    'It comes down to one repeatable habit you start today.',
+    'Cut the noise, do the 20% that matters, and it compounds.',
+    'Give it 14 days of consistent reps and it clicks.',
+    'The fix is boring, specific, and it actually works.',
   ];
-  const angles = isAd ? adAngles : reelAngles;
-  const cta = req.cta || (isAd ? 'Book your free strategy call now' : 'Join our free webinar — link\'s right here');
+  const adHooks = [
+    `You're doing ${t} the expensive way.`,
+    `Your ${t} is leaking money every week.`,
+    `Most people handle ${t} at twice the cost.`,
+    `Bad ${t} is quietly draining your budget.`,
+    `You don't have a ${t} problem — you have a system problem.`,
+    `Stop overpaying to fix ${t}.`,
+    `Two weeks of ${t} guesswork ends here.`,
+    `The costly way to handle ${t} — and the fix.`,
+    `Your ${t} results have been stuck for a reason.`,
+    `The fastest way to fix ${t} for good.`,
+  ];
+  const adProof = [
+    'A repeatable process you set up in an afternoon and run on autopilot.',
+    'The exact steps that cut the guesswork and the wasted spend.',
+    'A system designed to pay for itself, not pile on cost.',
+    'One clear playbook instead of ten half-finished tactics.',
+    'The shortcut the pros use, minus the agency price tag.',
+  ];
+
   return Array.from({ length: n }, (_, i) => {
-    const angle = angles[i % angles.length];
     if (isAd) {
+      const hook = adHooks[i % adHooks.length];
       return {
-        script:
-          `${angle} ${req.topic}? It's costing you more than you think. ` +
-          `Most people waste months guessing — there's a faster way. ` +
-          `Our program hands you the exact system so you see results without the guesswork. ${cta} — limited spots.`,
-        caption: `${angle} ${req.topic}? 👉 ${cta}. #ad #coaching #results`,
+        script: `${hook} ${adProof[i % adProof.length]} ${cta}. You'll get the exact playbook, free.`,
+        caption: `${hook} The playbook that fixes it is in bio. 👇 ${tag} #directresponse`,
         model: 'stub',
       };
     }
+    const hook = reelHooks[i % reelHooks.length];
     return {
-      script:
-        `Here's ${angle} ${req.topic}. Most people overthink it and stall. ` +
-        `The winners keep it simple and stay consistent. That's exactly what we break down, step by step. ` +
-        `${cta}. See you inside.`,
-      caption: `${req.topic} — ${angle}. 👇 #reels #contentcreator #digitalmarketing #india`,
+      script: `${hook} ${reelProof[i % reelProof.length]} ${cta}. I'll walk you through the exact steps inside.`,
+      caption: `${hook} Full breakdown in bio. 👇 ${tag} #howto`,
       model: 'stub',
     };
   });
@@ -267,8 +314,9 @@ export async function generateScriptBatch(req: ScriptRequest, n: number, cfg: Sc
     `Write ${n} DISTINCT scripts on this topic. Each MUST use a genuinely different hook AND a different body — never reuse phrasing across them.`,
     `Assign hook styles exactly as: ${assignments}.`,
     'Every script must obey the LENGTH limit above.',
+    'Each caption must OPEN with its own hook (not restate the topic) and end with 3-5 NICHE, intent-based hashtags — never broad spam tags like #reels #viral #india.',
     'Return a strict JSON array of exactly ' + n + ' objects and nothing else:',
-    '[{"script": "<spoken script>", "caption": "<caption with 3-5 hashtags>"}, ...]',
+    '[{"script": "<spoken script>", "caption": "<hook-first caption + 3-5 niche hashtags>"}, ...]',
   ].join('\n');
   const text = await geminiGenerate(prompt, cfg, 4000);
   const match = text.match(/\[[\s\S]*\]/);

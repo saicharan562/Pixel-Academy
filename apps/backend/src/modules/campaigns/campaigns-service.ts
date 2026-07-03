@@ -8,7 +8,7 @@ import type {
 import { ROLE } from '@pixel/shared';
 import { prisma } from '../../lib/prisma.js';
 import { uuidv7 } from '../../lib/uuid.js';
-import { notFound, conflict } from '../../lib/errors.js';
+import { notFound, conflict, unprocessable } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { cursorArgs, toPage } from '../../lib/pagination.js';
 import { writeAudit } from '../audit/audit-service.js';
@@ -134,6 +134,10 @@ export async function approveScript(principal: AuthPrincipal, id: string, candid
   const candidate = await prisma.scriptCandidate.findFirst({ where: { id: candidateId, campaignId: id } });
   if (!candidate) throw notFound();
   if (candidate.status === 'approved') throw conflict('Script already approved');
+  // Stub scripts are offline placeholders (no LLM configured) — never let one reach render/publish.
+  if (candidate.model === 'stub') {
+    throw unprocessable('This script was generated in stub mode (no AI writer configured). Set up Gemini in Settings and regenerate before approving.');
+  }
 
   const jobId = uuidv7();
   try {
