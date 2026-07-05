@@ -119,6 +119,68 @@ export async function pollAvatarVideo(
   throw new Error(`HeyGen render timed out after ${maxWaitMs}ms (videoId=${videoId})`);
 }
 
+// ───────────────────────── Asset listing (for the Settings picker) ─────────────────────────
+export interface HeygenAvatarOption {
+  id: string;
+  name: string;
+  preview: string | null;
+  kind: 'avatar' | 'talking_photo';
+}
+export interface HeygenVoiceOption {
+  id: string;
+  name: string;
+  language: string | null;
+  gender: string | null;
+}
+
+async function heygenGet(path: string, apiKey: string): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      headers: { 'X-Api-Key': apiKey, Accept: 'application/json' },
+      signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
+    });
+  } catch (err) {
+    logger.warn({ path, err: (err as Error).name + ': ' + (err as Error).message }, '[heygen] list fetch errored');
+    throw new Error(`HeyGen ${path} request failed: ${(err as Error).name}`);
+  }
+  const raw = await res.text();
+  let data: { error?: unknown } = {};
+  try { data = JSON.parse(raw); } catch { /* non-json */ }
+  if (!res.ok || data.error) {
+    logger.warn({ path, status: res.status, body: raw.slice(0, 200) }, '[heygen] list returned error');
+    throw new Error(`HeyGen ${path} failed: ${res.status}`);
+  }
+  return data;
+}
+
+/** List the account's avatars + talking photos, normalised for the picker. */
+export async function listAvatars(apiKey: string): Promise<HeygenAvatarOption[]> {
+  const data = (await heygenGet('/v2/avatars', apiKey)) as {
+    data?: {
+      avatars?: { avatar_id: string; avatar_name?: string; preview_image_url?: string }[];
+      talking_photos?: { talking_photo_id: string; talking_photo_name?: string; preview_image_url?: string }[];
+    };
+  };
+  const avatars = (data.data?.avatars ?? []).map((a) => ({
+    id: a.avatar_id, name: a.avatar_name || a.avatar_id, preview: a.preview_image_url ?? null, kind: 'avatar' as const,
+  }));
+  const photos = (data.data?.talking_photos ?? []).map((p) => ({
+    id: p.talking_photo_id, name: p.talking_photo_name || 'Talking photo', preview: p.preview_image_url ?? null, kind: 'talking_photo' as const,
+  }));
+  return [...avatars, ...photos];
+}
+
+/** List the account's voices, normalised for the picker. */
+export async function listVoices(apiKey: string): Promise<HeygenVoiceOption[]> {
+  const data = (await heygenGet('/v2/voices', apiKey)) as {
+    data?: { voices?: { voice_id: string; name?: string; language?: string; gender?: string }[] };
+  };
+  return (data.data?.voices ?? []).map((v) => ({
+    id: v.voice_id, name: v.name || v.voice_id, language: v.language ?? null, gender: v.gender ?? null,
+  }));
+}
+
 /** Download the finished MP4 into a Buffer for upload to object storage. */
 export async function downloadVideo(url: string): Promise<Buffer> {
   const res = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });

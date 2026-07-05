@@ -22,6 +22,12 @@ settingsRouter.get(
   asyncHandler(async (_req, res) => res.json(await settings.getContentSettings())),
 );
 
+settingsRouter.get(
+  '/heygen/assets',
+  requirePermission(PERMISSIONS.SETTINGS_VIEW),
+  asyncHandler(async (_req, res) => res.json(await settings.getHeygenAssets())),
+);
+
 settingsRouter.patch(
   '/content',
   requirePermission(PERMISSIONS.SETTINGS_MANAGE),

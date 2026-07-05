@@ -7,7 +7,10 @@ import {
 import { ApiRequestError } from '../lib/api.js';
 import { useToast } from '../components/ui/toast.js';
 import { Badge, Button, ErrorNote, Input, PageHeader, Select, Textarea } from '../components/ui.js';
-import { useContentSettings, useUpdateContentSettings } from '../features/settings/api.js';
+import {
+  useContentSettings, useUpdateContentSettings, useHeygenAssets,
+  type HeygenAvatarOption, type HeygenVoiceOption,
+} from '../features/settings/api.js';
 
 /**
  * Settings → Content agent. Admin-only. Secret API keys are write-only: the page shows only
@@ -17,6 +20,7 @@ export function SettingsPage() {
   const toast = useToast();
   const { data, isLoading, error } = useContentSettings();
   const update = useUpdateContentSettings();
+  const assets = useHeygenAssets(Boolean(data?.heygenApiKey.configured));
   const [err, setErr] = useState<string | null>(null);
 
   // Non-secret fields (prefilled from the server view, always sent).
@@ -164,8 +168,13 @@ export function SettingsPage() {
               label="HeyGen API key" placeholder="Paste your HeyGen key" status={data.heygenApiKey}
               value={heygenApiKey} onChange={setHeygenApiKey} onClear={() => void clearSecret({ heygenApiKey: '' })}
             />
-            <Input label="HeyGen Avatar ID" value={heygenAvatarId} onChange={(e) => setHeygenAvatarId(e.target.value)} placeholder="e.g. Daisy-inshirt-20220818" />
-            <Input label="HeyGen Voice ID" hint="Optional" value={heygenVoiceId} onChange={(e) => setHeygenVoiceId(e.target.value)} placeholder="Leave blank for the avatar's default voice" />
+            <AvatarVoicePicker
+              avatarId={heygenAvatarId} voiceId={heygenVoiceId}
+              onAvatar={setHeygenAvatarId} onVoice={setHeygenVoiceId}
+              assets={assets.data} loading={assets.isFetching} error={assets.error}
+              keyConfigured={data.heygenApiKey.configured}
+              onRefresh={() => void assets.refetch()}
+            />
           </Section>
 
           {/* Video editing */}
@@ -300,6 +309,67 @@ function Section({ icon: Icon, title, desc, children }: {
 }
 
 /** A write-only secret input with a "configured / last-4 / source" status line. */
+/** Avatar + voice picker — dropdowns fed by the live HeyGen account, with a manual-ID fallback. */
+function AvatarVoicePicker({ avatarId, voiceId, onAvatar, onVoice, assets, loading, error, keyConfigured, onRefresh }: {
+  avatarId: string; voiceId: string;
+  onAvatar: (v: string) => void; onVoice: (v: string) => void;
+  assets: { avatars: HeygenAvatarOption[]; voices: HeygenVoiceOption[] } | undefined;
+  loading: boolean; error: unknown; keyConfigured: boolean; onRefresh: () => void;
+}) {
+  const avatars = assets?.avatars ?? [];
+  const voices = assets?.voices ?? [];
+  const havePicker = keyConfigured && avatars.length > 0;
+  const selected = avatars.find((a) => a.id === avatarId);
+
+  if (!havePicker) {
+    // Fallback to manual IDs: no key yet, still loading, or the fetch failed.
+    return (
+      <>
+        {keyConfigured && (
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-content-tertiary">
+              {loading ? 'Loading your HeyGen avatars & voices…'
+                : error ? "Couldn't load avatars — check the key, or enter IDs manually."
+                : 'Save your key, then load your avatars & voices.'}
+            </span>
+            <button type="button" onClick={onRefresh} className="inline-flex items-center gap-1 text-accent hover:underline">
+              <RotateCcw className="h-3 w-3" />{loading ? 'Loading' : 'Load list'}
+            </button>
+          </div>
+        )}
+        <Input label="HeyGen Avatar ID" value={avatarId} onChange={(e) => onAvatar(e.target.value)} placeholder="e.g. Daisy-inshirt-20220818" />
+        <Input label="HeyGen Voice ID" hint="Optional" value={voiceId} onChange={(e) => onVoice(e.target.value)} placeholder="Leave blank for the avatar's default voice" />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="flex items-center justify-between">
+        <p className="text-2xs text-content-tertiary">{avatars.length} avatars · {voices.length} voices</p>
+        <button type="button" onClick={onRefresh} className="inline-flex items-center gap-1 text-2xs text-content-tertiary hover:text-content">
+          <RotateCcw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />Refresh
+        </button>
+      </div>
+      <div className="flex items-start gap-3">
+        {selected?.preview && <img src={selected.preview} alt="" className="h-16 w-16 shrink-0 rounded-lg border border-line object-cover" />}
+        <div className="flex-1">
+          <Select label="Avatar" value={avatarId} onChange={(e) => onAvatar(e.target.value)}>
+            <option value="">— choose an avatar —</option>
+            {avatarId && !selected && <option value={avatarId}>{avatarId} (saved)</option>}
+            {avatars.map((a) => <option key={a.id} value={a.id}>{a.name}{a.kind === 'talking_photo' ? ' (photo)' : ''}</option>)}
+          </Select>
+        </div>
+      </div>
+      <Select label="Voice" hint="Optional — blank uses the avatar's default" value={voiceId} onChange={(e) => onVoice(e.target.value)}>
+        <option value="">Default voice</option>
+        {voiceId && !voices.find((v) => v.id === voiceId) && <option value={voiceId}>{voiceId} (saved)</option>}
+        {voices.map((v) => <option key={v.id} value={v.id}>{v.name}{v.language ? ` · ${v.language}` : ''}{v.gender ? ` · ${v.gender}` : ''}</option>)}
+      </Select>
+    </>
+  );
+}
+
 function SecretField({ label, placeholder, status, value, onChange, onClear }: {
   label: string; placeholder: string; status: SecretSettingView;
   value: string; onChange: (v: string) => void; onClear: () => void;

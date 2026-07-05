@@ -3,8 +3,10 @@ import { CONTENT_AGENT, EDIT_FEATURE } from '@pixel/shared';
 import { prisma } from '../../lib/prisma.js';
 import { env } from '../../config/env.js';
 import { encryptSecret, decryptSecret, last4 } from '../../lib/secret-crypto.js';
-import { SETTING_KEYS, SECRET_KEYS, agentPromptKey } from '../../lib/app-settings.js';
+import { SETTING_KEYS, SECRET_KEYS, agentPromptKey, resolveContentConfig } from '../../lib/app-settings.js';
 import { DEFAULT_AGENT_SYSTEM } from '../../lib/gemini.js';
+import { listAvatars, listVoices } from '../../lib/heygen.js';
+import { badRequest } from '../../lib/errors.js';
 import { writeAudit } from '../audit/audit-service.js';
 
 /**
@@ -106,6 +108,20 @@ async function put(key: string, value: string, updatedBy: string) {
     create: { key, value: stored, isSecret, updatedBy },
     update: { value: stored, isSecret, updatedBy },
   });
+}
+
+/** Live HeyGen avatars + voices for the Settings picker (uses the resolved key). */
+export async function getHeygenAssets() {
+  const cfg = await resolveContentConfig();
+  if (!cfg.heygenApiKey) throw badRequest('Add a HeyGen API key and save first, then load avatars & voices.');
+  try {
+    const [avatars, voices] = await Promise.all([listAvatars(cfg.heygenApiKey), listVoices(cfg.heygenApiKey)]);
+    return { avatars, voices };
+  } catch {
+    // Provider unreachable / auth / timeout — surface a clean 400 so the UI falls back to
+    // manual ID entry instead of a hard 500.
+    throw badRequest("Couldn't load avatars from HeyGen (unreachable or invalid key). Enter IDs manually or retry.");
+  }
 }
 
 export async function updateContentSettings(
