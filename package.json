@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "build:shared": "npm run build -w @pixel/shared",
+    "dev": "bash scripts/dev-up.sh",
     "dev:backend": "npm run dev -w @pixel/backend",
     "dev:web": "npm run dev -w @pixel/web",
     "db:migrate": "npm run db:migrate -w @pixel/backend",
