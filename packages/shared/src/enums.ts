@@ -85,6 +85,19 @@ export const CONTENT_PLATFORM = ['instagram', 'youtube'] as const;
 export type ContentPlatform = (typeof CONTENT_PLATFORM)[number];
 
 /**
+ * Credit cost per paid action — the single source of truth for both the charge (spend guard)
+ * and the price shown in the UI. Flat 1/action for now; tune these weights if a render should
+ * cost more than a script batch.
+ */
+export const CONTENT_ACTION_COST = {
+  script_batch: 1,
+  render: 1,
+  edit: 1,
+  publish: 1,
+} as const;
+export type ContentActionCost = typeof CONTENT_ACTION_COST;
+
+/**
  * Content agents — the selectable "modes" of the studio. Each shapes how scripts are written
  * (structure, tone, length) and is chosen per campaign / per video. Add a new agent by
  * appending here + a prompt spec in the backend's gemini lib; everything else flows through.
@@ -119,7 +132,7 @@ export type CampaignSource = (typeof CAMPAIGN_SOURCE)[number];
  *   failed        → script generation errored
  */
 export const CAMPAIGN_STATUS = [
-  'scripting', 'scripts_ready', 'producing', 'scheduled', 'done', 'failed',
+  'draft', 'scripting', 'scripts_ready', 'producing', 'scheduled', 'done', 'failed',
 ] as const;
 export type CampaignStatus = (typeof CAMPAIGN_STATUS)[number];
 
@@ -163,6 +176,47 @@ export const EDIT_FEATURE_META: Record<EditFeature, { label: string; description
   music: { label: 'Background music', description: 'A music bed under the video.' },
   broll: { label: 'B-roll cutaways', description: 'AI-picked stock footage over parts (most experimental).' },
 };
+
+/**
+ * How a new HeyGen avatar is created in Content Studio. Three real HeyGen product paths that
+ * differ in the media they take and the quality tier:
+ *  • photo_avatar — a photo → a reusable Photo Avatar (multi-step create+train on HeyGen's side).
+ *  • avatar_iv    — a single photo → Avatar IV, photorealistic, used per-render (talking photo).
+ *  • avatar_v     — a ~15s video recording → Avatar V digital twin, highest realism.
+ */
+export const AVATAR_CREATE_METHOD = ['photo_avatar', 'avatar_iv', 'avatar_v'] as const;
+export type AvatarCreateMethod = (typeof AVATAR_CREATE_METHOD)[number];
+
+/** Which method takes a video (vs an image) as its source upload. */
+export const AVATAR_METHOD_META: Record<AvatarCreateMethod, { label: string; media: 'image' | 'video'; hint: string }> = {
+  avatar_iv: { label: 'Avatar IV (photo)', media: 'image', hint: 'One clear, front-facing photo. Photorealistic.' },
+  avatar_v: { label: 'Avatar V — digital twin (video)', media: 'video', hint: 'A ~15-second front-facing recording of you talking naturally. Trains a digital twin that reproduces YOUR gestures, posture, and mannerisms — the most realistic option. HeyGen trains it (a few minutes).' },
+  photo_avatar: { label: 'Photo Avatar (photo)', media: 'image', hint: 'One photo. Reusable avatar; HeyGen trains it (may take a few minutes).' },
+};
+
+/**
+ * Edit-Analysis engine backends, chosen in Settings. `stub` returns a canned deterministic
+ * bundle with no external calls (the whole pipeline runs with zero keys/GPU). `local` and
+ * `cloud` both POST a video to the FastAPI analysis-service — `local` for a dev/self-hosted
+ * URL, `cloud` for a managed deployment. The provider only changes WHERE measurement runs;
+ * the deterministic scorecard + grounded narrative are computed the same way for all three.
+ */
+export const EDIT_ANALYSIS_PROVIDER = ['stub', 'local', 'cloud'] as const;
+export type EditAnalysisProvider = (typeof EDIT_ANALYSIS_PROVIDER)[number];
+
+/**
+ * Lifecycle of one EditAnalysis row. queued → analyzing (measuring) → scored (bundle +
+ * scorecard + narrative ready) or failed. Mirrors the CONTENT_STATUS worker-driven shape.
+ */
+export const ANALYSIS_STATUS = ['queued', 'analyzing', 'scored', 'failed'] as const;
+export type AnalysisStatus = (typeof ANALYSIS_STATUS)[number];
+
+/**
+ * Scorecard gate — the PASS/REVISE/REJECT verdict from the weighted total (/100).
+ * Mirrors the script-rubric philosophy: PASS ≥ 75, REVISE 50–74, REJECT < 50.
+ */
+export const ANALYSIS_GATE = ['PASS', 'REVISE', 'REJECT'] as const;
+export type AnalysisGate = (typeof ANALYSIS_GATE)[number];
 
 export const SUPPLY_TYPE = ['intra_state', 'inter_state'] as const;
 export type SupplyType = (typeof SUPPLY_TYPE)[number];

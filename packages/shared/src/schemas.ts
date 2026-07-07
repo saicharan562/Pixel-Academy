@@ -5,7 +5,9 @@ import {
   INVOICE_STATUS, PAYMENT_METHOD, EXPENSE_STATUS, CONTRACT_STATUS, TICKET_STATUS,
   TICKET_EVENT_TYPE, KB_STATUS, KB_AUDIENCE, RECURRENCE_FREQ,
   CONTENT_STATUS, CONTENT_PLATFORM, CONTENT_AGENT, CAMPAIGN_STATUS, CAMPAIGN_DEFAULT_SCRIPT_COUNT,
-  PUBLISH_PROVIDER, EDIT_PROVIDER, EDIT_FEATURE, type ContentAgent, type EditFeature, type EditProvider,
+  PUBLISH_PROVIDER, EDIT_PROVIDER, EDIT_FEATURE, EDIT_ANALYSIS_PROVIDER, ANALYSIS_STATUS, ANALYSIS_GATE,
+  AVATAR_CREATE_METHOD,
+  type ContentAgent, type EditFeature, type EditProvider, type EditAnalysisProvider,
 } from './enums.js';
 
 /**
@@ -439,6 +441,14 @@ export const CreateCampaignSchema = z
     brief: z.string().trim().max(2000).optional(),
     platforms: z.array(z.enum(CONTENT_PLATFORM)).min(1).default(['instagram']),
     scriptCount: z.number().int().min(1).max(20).default(CAMPAIGN_DEFAULT_SCRIPT_COUNT),
+    // Avatar-first (Jogg pattern): pick the HeyGen avatar/voice in the brief; every video this
+    // campaign renders uses it. Blank → the account default configured in Settings.
+    avatarId: z.string().trim().min(1).max(200).optional(),
+    voiceId: z.string().trim().min(1).max(200).optional(),
+    // Organization: file into a folder, and optionally save as a draft (no scripts generated
+    // yet, no spend) so a brief can be parked and generated later.
+    folderId: z.string().uuid().optional(),
+    draft: z.boolean().optional(),
   })
   .strict()
   .refine((v) => Boolean(v.topic?.length) || Boolean(v.landingUrl?.length), {
@@ -449,15 +459,35 @@ export type CreateCampaignInput = z.infer<typeof CreateCampaignSchema>;
 
 export const CampaignListQuerySchema = PaginationSchema.extend({
   status: z.enum(CAMPAIGN_STATUS).optional(),
+  folderId: z.string().uuid().optional(),
   search: z.string().trim().min(1).optional(),
 });
 export type CampaignListQuery = z.infer<typeof CampaignListQuerySchema>;
+
+// ---- Content folders ----
+export const CreateFolderSchema = z.object({ name: z.string().trim().min(1).max(100) });
+export type CreateFolderInput = z.infer<typeof CreateFolderSchema>;
+/** Move a campaign into a folder (null = remove from any folder). */
+export const MoveCampaignSchema = z.object({ folderId: z.string().uuid().nullable() });
+export type MoveCampaignInput = z.infer<typeof MoveCampaignSchema>;
 
 /** Approve one script candidate (spawns a video) or reject it. */
 export const ScriptDecisionSchema = z.object({
   note: z.string().trim().max(1000).optional(),
 });
 export type ScriptDecisionInput = z.infer<typeof ScriptDecisionSchema>;
+
+/**
+ * Approve a script → render. Optionally pin the HeyGen avatar/voice for THIS video; blank means
+ * fall back to the account default configured in Settings.
+ */
+export const ApproveScriptSchema = z
+  .object({
+    avatarId: z.string().trim().min(1).max(200).optional(),
+    voiceId: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict();
+export type ApproveScriptInput = z.infer<typeof ApproveScriptSchema>;
 
 /**
  * Schedule an approved video to post. One call can target several platforms at the same time;
@@ -494,6 +524,7 @@ export const ContentSettingsSchema = z
     geminiModel: z.string().trim().max(100).optional(),
     heygenApiKey: z.string().max(400).optional(),
     heygenAvatarId: z.string().trim().max(200).optional(),
+    heygenAvatarKind: z.enum(['avatar', 'talking_photo']).optional(),
     heygenVoiceId: z.string().trim().max(200).optional(),
     // Per-agent system-prompt overrides (empty string resets to the built-in default).
     agentPrompts: z.record(z.enum(CONTENT_AGENT), z.string().trim().max(4000)).optional(),
@@ -510,9 +541,53 @@ export const ContentSettingsSchema = z
     remotionRenderUrl: z.string().trim().max(500).optional(),
     editMusicUrl: z.string().trim().max(500).optional(),
     pexelsApiKey: z.string().max(400).optional(),
+    // Edit-Analysis engine
+    analysisProvider: z.enum(EDIT_ANALYSIS_PROVIDER).optional(),
+    analysisServiceUrl: z.string().trim().max(500).optional(),
+    analysisModel: z.string().trim().max(100).optional(),
+    anthropicApiKey: z.string().max(400).optional(),
+    // Spend controls (0 = unlimited)
+    dailySpendCap: z.number().int().min(0).max(1_000_000).optional(),
+    globalSpendCap: z.number().int().min(0).max(1_000_000).optional(),
+    spendKillSwitch: z.boolean().optional(),
   })
   .strict();
 export type ContentSettingsInput = z.infer<typeof ContentSettingsSchema>;
+
+// ---- Create avatar (HeyGen: Photo Avatar, Avatar IV, Avatar V) ----
+/**
+ * Mint a presigned upload URL for the avatar source (bytes go client → bucket directly).
+ * Images for Photo Avatar / Avatar IV; a short video for Avatar V.
+ */
+export const AvatarUploadUrlSchema = z.object({
+  contentType: z
+    .string()
+    .regex(/^(image\/(jpeg|png|webp)|video\/(mp4|quicktime|webm))$/, 'Upload a JPEG/PNG/WebP image, or an MP4/MOV/WebM video'),
+});
+export type AvatarUploadUrlInput = z.infer<typeof AvatarUploadUrlSchema>;
+
+/** Create a HeyGen avatar from an already-uploaded image/video, by method. */
+export const CreateAvatarSchema = z.object({
+  method: z.enum(AVATAR_CREATE_METHOD),
+  storageKey: z.string().min(1),
+  name: z.string().trim().min(1).max(100),
+});
+export type CreateAvatarInput = z.infer<typeof CreateAvatarSchema>;
+
+/** Presigned-upload request for a voice-clone sample (a short audio clip of the speaker). */
+export const VoiceUploadUrlSchema = z.object({
+  contentType: z
+    .string()
+    .regex(/^audio\/(mpeg|mp3|wav|x-wav|webm|mp4|m4a|x-m4a)$/, 'Upload an MP3, WAV, M4A, or WebM audio clip'),
+});
+export type VoiceUploadUrlInput = z.infer<typeof VoiceUploadUrlSchema>;
+
+/** Clone a HeyGen voice from an already-uploaded audio sample. */
+export const CreateVoiceSchema = z.object({
+  storageKey: z.string().min(1),
+  name: z.string().trim().min(1).max(100),
+});
+export type CreateVoiceInput = z.infer<typeof CreateVoiceSchema>;
 
 /** One agent's effective prompt for the Settings editor. */
 export interface AgentPromptView {
@@ -536,6 +611,7 @@ export interface ContentSettingsView {
   llmProvider: 'gemini' | 'stub';
   geminiModel: string;
   heygenAvatarId: string;
+  heygenAvatarKind: 'avatar' | 'talking_photo';
   heygenVoiceId: string;
   geminiApiKey: SecretSettingView;
   heygenApiKey: SecretSettingView;
@@ -560,6 +636,129 @@ export interface ContentSettingsView {
   pexelsApiKey: SecretSettingView;
   /** True once the selected editor has the credentials it needs (or stub). */
   editReady: boolean;
+  // Edit-Analysis engine
+  analysisProvider: EditAnalysisProvider;
+  analysisServiceUrl: string;
+  analysisModel: string;
+  anthropicApiKey: SecretSettingView;
+  /** True once the selected analysis provider has what it needs (stub always ready). */
+  analysisReady: boolean;
+  // Spend controls (0 = unlimited)
+  dailySpendCap: number;
+  globalSpendCap: number;
+  spendKillSwitch: boolean;
+}
+
+// ---- Edit-Analysis engine (analysis-bundle.v1) ----
+
+/**
+ * analysis-bundle.v1 — the deterministic measurement bundle produced by the Python
+ * analysis-service. THE ONLY input to narrative synthesis. Every numeric value in any
+ * downstream output must originate from a computed field here (enforced in the synthesis
+ * prompt AND a grounding test). Phase-2 fields (shots, sfx, onscreen_text, loudness,
+ * motion, safe_zone) are typed as nullable seams — measured:false until Phase 2 fills them.
+ *
+ * `.passthrough()` on the outer object tolerates additive fields from a newer service
+ * without failing validation, so a forward-compatible service never breaks the worker.
+ */
+export const AnalysisCutSchema = z.object({
+  t: z.number(),
+  type: z.literal('hard'), // Phase 1: hard cuts only; PySceneDetect ContentDetector
+});
+
+export const AnalysisWordSchema = z.object({
+  w: z.string(),
+  t0: z.number(),
+  t1: z.number(),
+});
+
+export const AnalysisTechnicalSchema = z.object({
+  fps: z.number().nullable(),
+  resolution: z.string().nullable(),
+  aspect: z.string().nullable(),
+  black_frames: z.array(z.number()).nullable(),
+  audio_clip_pct: z.number().nullable(),
+});
+
+export const AnalysisHookSchema = z.object({
+  cuts_0_3s: z.number().nullable(),
+  motion_0_3s: z.number().nullable(), // Phase 2
+  first_word_s: z.number().nullable(),
+  caption_at_0s: z.boolean().nullable(), // Phase 2
+});
+
+export const AnalysisPacingSchema = z.object({
+  avg_shot_s: z.number().nullable(),
+  shot_len_cv: z.number().nullable(),
+  cuts_per_min: z.number().nullable(),
+});
+
+export const AnalysisDerivedSchema = z.object({
+  cut_on_beat_pct: z.number().nullable(),
+  mean_beat_offset_ms: z.number().nullable(),
+  hook: AnalysisHookSchema,
+  pacing: AnalysisPacingSchema,
+  pattern_interrupts: z.array(z.number()),
+  dead_air_gaps_s: z.array(z.number()),
+  wpm: z.number().nullable(),
+});
+
+export const AnalysisBundleV1Schema = z
+  .object({
+    schema: z.literal('v1'),
+    hash: z.string(),
+    duration_s: z.number().nullable(),
+    errors: z.array(z.string()),
+    technical: AnalysisTechnicalSchema,
+    cuts: z.array(AnalysisCutSchema),
+    shots: z.null(), // Phase 2
+    beats: z.array(z.number()).nullable(),
+    tempo: z.number().nullable(),
+    energy: z.array(z.number()).nullable(), // RMS @ 10Hz
+    words: z.array(AnalysisWordSchema).nullable(),
+    sfx: z.null(), // Phase 2
+    onscreen_text: z.null(), // Phase 2
+    loudness: z.null(), // Phase 2
+    motion: z.null(), // Phase 2
+    safe_zone: z.null(), // Phase 2
+    derived: AnalysisDerivedSchema,
+  })
+  .passthrough();
+export type AnalysisBundleV1 = z.infer<typeof AnalysisBundleV1Schema>;
+
+/**
+ * Scorecard — deterministic 0–10-per-dimension grade of a bundle, weighted to /100 with a
+ * PASS/REVISE/REJECT gate. Each dimension cites the bundle value it read in `reason`.
+ * Dimensions whose inputs are null (Phase 1: Captions/Audio/Composition) are EXCLUDED and
+ * the weights renormalized — never scored as 0.
+ */
+export const ScorecardDimensionSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  score: z.number(), // 0–10
+  weight: z.number(), // relative weight before renormalization
+  reason: z.string(), // cites the bundle value
+});
+
+export const ScorecardSchema = z.object({
+  total: z.number(), // 0–100
+  gate: z.enum(ANALYSIS_GATE),
+  dimensions: z.array(ScorecardDimensionSchema),
+  excluded: z.array(z.string()), // dimension keys dropped because inputs were null
+});
+export type Scorecard = z.infer<typeof ScorecardSchema>;
+export type ScorecardDimension = z.infer<typeof ScorecardDimensionSchema>;
+
+/** GET /content/:id/analysis response — bundle + scorecard + narrative + status. */
+export interface EditAnalysisView {
+  id: string;
+  status: (typeof ANALYSIS_STATUS)[number];
+  bundle: AnalysisBundleV1 | null;
+  scorecard: Scorecard | null;
+  narrative: string | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 // ───────────────────────── Invoices (GST) ─────────────────────────
