@@ -4,7 +4,7 @@ import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { generateScript, generateCaption } from '../lib/gemini.js';
 import { submitAvatarVideo, pollAvatarVideo, downloadVideo } from '../lib/heygen.js';
-import { putObject, buildStorageKey, presignDownload } from '../modules/storage/storage-service.js';
+import { putObject, presignDownload } from '../modules/storage/storage-service.js';
 import { pushToUser } from '../realtime/io.js';
 import { resolveContentConfig, resolveEditConfig } from '../lib/app-settings.js';
 import { editingEnabled, editVideo } from '../lib/video-editor.js';
@@ -81,7 +81,14 @@ export function startContentRenderWorker() {
         let videoId = job.heygenVideoId;
         if (!videoId) {
           videoId = await submitAvatarVideo(
-            { script, avatarId, voiceId: job.voiceId ?? cfg.heygenVoiceId ?? undefined },
+            {
+              script,
+              avatarId,
+              voiceId: job.voiceId ?? cfg.heygenVoiceId ?? undefined,
+              // A per-job avatarId is assumed to be a standard avatar; the configured account
+              // default carries its kind (Avatar IV "talking photo" vs standard) from settings.
+              avatarKind: job.avatarId ? 'avatar' : cfg.heygenAvatarKind,
+            },
             heygenCfg,
           );
           // Persist the id immediately so a retry after this point resumes rather than re-submits.
@@ -89,7 +96,9 @@ export function startContentRenderWorker() {
         }
         const { videoUrl } = await pollAvatarVideo(videoId, heygenCfg);
         const buffer = await downloadVideo(videoUrl);
-        const rawKey = buildStorageKey('content', `${contentJobId}-raw.mp4`);
+        // Deterministic keys (keyed by job id) so a retry overwrites the same object instead
+        // of leaving an orphaned MP4 in storage on every attempt.
+        const rawKey = `content/${contentJobId}-raw.mp4`;
         await putObject(rawKey, buffer, 'video/mp4');
 
         // 3) Edit — captions / hook / music / B-roll. Passthrough unless an editor is configured.
@@ -103,7 +112,7 @@ export function startContentRenderWorker() {
             { videoUrl: rawUrl, hookText: script.split(/[.!?\n]/)[0]?.trim() ?? '', script },
             editCfg,
           );
-          finalKey = buildStorageKey('content', `${contentJobId}.mp4`);
+          finalKey = `content/${contentJobId}.mp4`;
           await putObject(finalKey, edited.videoBuffer, 'video/mp4');
           editProvider = edited.provider;
           logger.info({ contentJobId, editProvider }, '[content] edit complete');

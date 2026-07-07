@@ -1,14 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { KeyRound, CheckCircle2, CircleSlash, Sparkles, Video, Send, Wand2, RotateCcw, Scissors } from 'lucide-react';
+import { KeyRound, CheckCircle2, CircleSlash, Sparkles, Video, Send, Wand2, RotateCcw, Scissors, Upload, ShieldAlert, Loader2, Mic } from 'lucide-react';
 import {
-  CONTENT_AGENT_META, EDIT_FEATURE, EDIT_FEATURE_META,
+  CONTENT_AGENT_META, EDIT_FEATURE, EDIT_FEATURE_META, AVATAR_CREATE_METHOD, AVATAR_METHOD_META,
   type ContentSettingsInput, type PublishProvider, type EditProvider, type EditFeature, type SecretSettingView,
+  type AvatarCreateMethod,
 } from '@pixel/shared';
 import { ApiRequestError } from '../lib/api.js';
 import { useToast } from '../components/ui/toast.js';
 import { Badge, Button, ErrorNote, Input, PageHeader, Select, Textarea } from '../components/ui.js';
 import {
-  useContentSettings, useUpdateContentSettings, useHeygenAssets,
+  useContentSettings, useUpdateContentSettings, useHeygenAssets, useCreateAvatarFromPhoto, useAvatarTrainingStatus, useCloneVoice,
   type HeygenAvatarOption, type HeygenVoiceOption,
 } from '../features/settings/api.js';
 
@@ -30,6 +31,10 @@ export function SettingsPage() {
   const [heygenVoiceId, setHeygenVoiceId] = useState('');
   const [publishProvider, setPublishProvider] = useState<PublishProvider>('stub');
   const [metaIgUserId, setMetaIgUserId] = useState('');
+  // Spend controls
+  const [dailySpendCap, setDailySpendCap] = useState(0);
+  const [globalSpendCap, setGlobalSpendCap] = useState(0);
+  const [spendKillSwitch, setSpendKillSwitch] = useState(false);
   // Per-agent prompt drafts, keyed by agent.
   const [promptDrafts, setPromptDrafts] = useState<Record<string, string>>({});
   // Video editing
@@ -55,6 +60,9 @@ export function SettingsPage() {
     setPublishProvider(data.publishProvider);
     setMetaIgUserId(data.metaIgUserId);
     setPromptDrafts(Object.fromEntries(data.agentPrompts.map((a) => [a.agent, a.prompt])));
+    setDailySpendCap(data.dailySpendCap);
+    setGlobalSpendCap(data.globalSpendCap);
+    setSpendKillSwitch(data.spendKillSwitch);
     setEditProvider(data.editProvider);
     setEditFeatures(data.editFeatures);
     setRemotionRenderUrl(data.remotionRenderUrl);
@@ -89,6 +97,9 @@ export function SettingsPage() {
     }
     if (Object.keys(editedPrompts).length) input.agentPrompts = editedPrompts as ContentSettingsInput['agentPrompts'];
     // Video editing
+    input.dailySpendCap = dailySpendCap;
+    input.globalSpendCap = globalSpendCap;
+    input.spendKillSwitch = spendKillSwitch;
     input.editProvider = editProvider;
     input.editFeatures = editFeatures;
     input.remotionRenderUrl = remotionRenderUrl;
@@ -175,6 +186,32 @@ export function SettingsPage() {
               keyConfigured={data.heygenApiKey.configured}
               onRefresh={() => void assets.refetch()}
             />
+            <CreateAvatarFromPhoto
+              keyConfigured={data.heygenApiKey.configured}
+              onCreated={(id) => { setHeygenAvatarId(id); void assets.refetch(); }}
+            />
+            <CloneVoice
+              keyConfigured={data.heygenApiKey.configured}
+              onCreated={(id) => { setHeygenVoiceId(id); void assets.refetch(); }}
+            />
+          </Section>
+
+          {/* Spend controls */}
+          <Section icon={ShieldAlert} title="Spend controls" desc="Cap real-money API spend. 0 = unlimited. Each paid action (scripts, render, edit, post) costs 1 credit.">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Input label="Daily cap per user" hint="credits/day · 0 = unlimited" type="number" min={0}
+                value={dailySpendCap} onChange={(e) => setDailySpendCap(Math.max(0, Number(e.target.value)))} />
+              <Input label="Daily cap — whole workspace" hint="credits/day · 0 = unlimited" type="number" min={0}
+                value={globalSpendCap} onChange={(e) => setGlobalSpendCap(Math.max(0, Number(e.target.value)))} />
+            </div>
+            <label className="flex items-center gap-2.5 rounded-lg border border-line p-3">
+              <input type="checkbox" checked={spendKillSwitch} onChange={(e) => setSpendKillSwitch(e.target.checked)} className="h-4 w-4" />
+              <span className="text-sm">
+                <span className="font-medium text-content">Kill switch</span>
+                <span className="ml-2 text-content-tertiary">Block all paid content generation immediately.</span>
+              </span>
+            </label>
+            {spendKillSwitch && <ErrorNote message="Kill switch is ON — no scripts, renders, or posts will run until you turn it off." />}
           </Section>
 
           {/* Video editing */}
@@ -329,7 +366,7 @@ function AvatarVoicePicker({ avatarId, voiceId, onAvatar, onVoice, assets, loadi
           <div className="flex items-center justify-between text-xs">
             <span className="text-content-tertiary">
               {loading ? 'Loading your HeyGen avatars & voices…'
-                : error ? "Couldn't load avatars — check the key, or enter IDs manually."
+                : error ? `${error instanceof ApiRequestError ? error.displayMessage : "Couldn't reach HeyGen"} — enter IDs manually or retry.`
                 : 'Save your key, then load your avatars & voices.'}
             </span>
             <button type="button" onClick={onRefresh} className="inline-flex items-center gap-1 text-accent hover:underline">
@@ -367,6 +404,158 @@ function AvatarVoicePicker({ avatarId, voiceId, onAvatar, onVoice, assets, loadi
         {voices.map((v) => <option key={v.id} value={v.id}>{v.name}{v.language ? ` · ${v.language}` : ''}{v.gender ? ` · ${v.gender}` : ''}</option>)}
       </Select>
     </>
+  );
+}
+
+const AVATAR_IMAGE_MIME = ['image/jpeg', 'image/png', 'image/webp'];
+const AVATAR_VIDEO_MIME = ['video/mp4', 'video/quicktime', 'video/webm'];
+const VOICE_AUDIO_MIME = ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/webm', 'audio/mp4', 'audio/m4a', 'audio/x-m4a'];
+
+/**
+ * Create a new HeyGen avatar in one of three ways — Photo Avatar, Avatar IV (photo), or Avatar V
+ * (a short video). Uploads the media straight to object storage (presigned PUT), then asks HeyGen
+ * to build the avatar. Reusable avatars ('avatar' kind) are auto-selected above; Avatar IV
+ * ('talking_photo') is used per-render and just appears in the list. Hidden until a key is set.
+ */
+function CreateAvatarFromPhoto({ keyConfigured, onCreated }: {
+  keyConfigured: boolean; onCreated: (avatarId: string) => void;
+}) {
+  const toast = useToast();
+  const create = useCreateAvatarFromPhoto();
+  const [method, setMethod] = useState<AvatarCreateMethod>('avatar_iv');
+  const [file, setFile] = useState<File | null>(null);
+  const [name, setName] = useState('');
+  // Track a training avatar (Avatar V twin / Photo Avatar) so we can poll + show progress.
+  const [trainingId, setTrainingId] = useState<string | null>(null);
+  const trainingQ = useAvatarTrainingStatus(trainingId, !!trainingId);
+  const trainReady = trainingQ.data?.ready ?? false;
+  const trainFailed = trainingQ.data?.status === 'failed';
+
+  // Once the twin finishes training, select it and clear the tracker.
+  useEffect(() => {
+    if (trainingId && trainReady) {
+      toast.success('Digital twin ready', 'It now appears in your avatar list.');
+      onCreated(trainingId);
+      setTrainingId(null);
+    }
+  }, [trainingId, trainReady, onCreated, toast]);
+
+  if (!keyConfigured) return null;
+
+  const meta = AVATAR_METHOD_META[method];
+  const accept = meta.media === 'video' ? AVATAR_VIDEO_MIME : AVATAR_IMAGE_MIME;
+
+  const submit = () => {
+    if (!file) { toast.error(`Choose a ${meta.media} first`); return; }
+    if (!accept.includes(file.type)) {
+      toast.error(meta.media === 'video' ? 'Video must be MP4, MOV, or WebM' : 'Photo must be a JPEG, PNG, or WebP');
+      return;
+    }
+    if (!name.trim()) { toast.error('Give the avatar a name'); return; }
+    create.mutate({ method, file, name }, {
+      onSuccess: ({ avatarId, kind, training }) => {
+        setFile(null);
+        setName('');
+        if (training) {
+          // Video twins / photo avatars train asynchronously — poll until ready.
+          toast.success('Training started', 'HeyGen is building your avatar. This can take a few minutes.');
+          setTrainingId(avatarId);
+        } else {
+          toast.success('Avatar created', 'It may take a moment to appear in the list.');
+          if (kind === 'avatar') onCreated(avatarId); // reusable → select it; talking_photo is per-render
+        }
+      },
+      onError: (e) => toast.error('Could not create avatar', e instanceof ApiRequestError ? e.displayMessage : (e as Error).message),
+    });
+  };
+
+  return (
+    <div className="rounded-xl border border-line bg-surface-2/40 p-3">
+      <p className="text-xs font-medium text-content-secondary">Create a new avatar</p>
+      <p className="mb-2.5 text-2xs text-content-tertiary">{meta.hint} Best-effort against HeyGen's API — needs your key + plan to run the live call.</p>
+      <div className="flex flex-col gap-2.5">
+        <Select label="Method" value={method} onChange={(e) => { setMethod(e.target.value as AvatarCreateMethod); setFile(null); }}>
+          {AVATAR_CREATE_METHOD.map((m) => <option key={m} value={m}>{AVATAR_METHOD_META[m].label}</option>)}
+        </Select>
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
+          <Input
+            label="Avatar name" value={name} onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Mani — studio" className="sm:flex-1"
+          />
+          <input
+            key={method} type="file" accept={accept.join(',')}
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            className="block w-full text-xs text-content-secondary file:mr-3 file:rounded-lg file:border-0 file:bg-surface-3 file:px-3 file:py-1.5 file:text-xs file:text-content hover:file:bg-surface-3/70 sm:w-auto sm:flex-1"
+          />
+          <Button type="button" icon={Upload} loading={create.isPending} onClick={submit}>Create</Button>
+        </div>
+      </div>
+      {file && <p className="mt-1.5 text-2xs text-content-tertiary">{file.name} · {(file.size / 1024 / 1024).toFixed(1)} MB</p>}
+      {trainingId && !trainReady && (
+        <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-line bg-surface-3/40 p-2.5 text-xs text-content-secondary">
+          {trainFailed ? (
+            <span className="text-danger">Training failed — try a clearer, front-facing clip.</span>
+          ) : (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+              <span>Training your avatar… it’ll be selected automatically when ready. You can leave this page.</span>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Clone a HeyGen voice from a short audio sample so delivery matches the speaker. Pair with an
+ * Avatar V twin for a full "sounds + looks like me" render. Best-effort against HeyGen's clone API.
+ */
+function CloneVoice({ keyConfigured, onCreated }: {
+  keyConfigured: boolean; onCreated: (voiceId: string) => void;
+}) {
+  const toast = useToast();
+  const clone = useCloneVoice();
+  const [file, setFile] = useState<File | null>(null);
+  const [name, setName] = useState('');
+
+  if (!keyConfigured) return null;
+
+  const submit = () => {
+    if (!file) { toast.error('Choose an audio clip first'); return; }
+    if (!VOICE_AUDIO_MIME.includes(file.type)) { toast.error('Audio must be MP3, WAV, M4A, or WebM'); return; }
+    if (!name.trim()) { toast.error('Give the voice a name'); return; }
+    clone.mutate({ file, name }, {
+      onSuccess: ({ voiceId }) => {
+        toast.success('Voice cloned', 'It now appears in your voice list and is selected.');
+        onCreated(voiceId);
+        setFile(null);
+        setName('');
+      },
+      onError: (e) => toast.error('Could not clone voice', e instanceof ApiRequestError ? e.displayMessage : (e as Error).message),
+    });
+  };
+
+  return (
+    <div className="rounded-xl border border-line bg-surface-2/40 p-3">
+      <p className="text-xs font-medium text-content-secondary">Clone your voice</p>
+      <p className="mb-2.5 text-2xs text-content-tertiary">
+        A ~30–60s clean recording of you speaking naturally — no background noise. Best-effort against HeyGen's voice-clone API; needs your key + plan to run the live call.
+      </p>
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
+        <Input
+          label="Voice name" value={name} onChange={(e) => setName(e.target.value)}
+          placeholder="e.g. Mani — natural" className="sm:flex-1"
+        />
+        <input
+          type="file" accept={VOICE_AUDIO_MIME.join(',')}
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          className="block w-full text-xs text-content-secondary file:mr-3 file:rounded-lg file:border-0 file:bg-surface-3 file:px-3 file:py-1.5 file:text-xs file:text-content hover:file:bg-surface-3/70 sm:w-auto sm:flex-1"
+        />
+        <Button type="button" icon={Mic} loading={clone.isPending} onClick={submit}>Clone</Button>
+      </div>
+      {file && <p className="mt-1.5 text-2xs text-content-tertiary">{file.name} · {(file.size / 1024 / 1024).toFixed(1)} MB</p>}
+    </div>
   );
 }
 

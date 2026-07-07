@@ -52,8 +52,9 @@ export const DEFAULT_AGENT_SYSTEM: Record<ContentAgent, string> = {
     'CTA: end with ONE action tied to a specific payoff — name the exact thing they get (an outline, a checklist, a free seat), never a bare "join now".',
     'BANNED phrases (instant rewrite): "Here\'s what nobody tells you", "In this video", "Most people", "the ones who win", "let\'s dive in", "game-changer", "unlock", "elevate", "stay consistent", "it\'s that simple", "See you inside". Any sentence that fits any topic must be rewritten until it only fits this one.',
     'STYLE: spoken word, not an essay — short sentences, real human cadence, one idea. Read it in your head; if it sounds like an AI avatar, kill it and rewrite.',
+    'DELIVERY (makes the avatar sound human, not robotic): write for the ear. Use commas and em-dashes for micro-pauses, an ellipsis "…" for a real beat right before a payoff or reveal, and one-clause sentences so the presenter can breathe. Put the emphasis word LAST in its sentence. Vary sentence length — a punchy 3-word line after a longer one lands harder. This punctuation is the only "direction"; it drives the text-to-speech pacing.',
     'LENGTH: hard limit 80 spoken words; aim for 55-70.',
-    'Write ONLY the words spoken aloud — no scene directions, emojis, hashtags, labels, or markdown.',
+    'Write ONLY the words spoken aloud — no bracketed scene/gesture directions, emojis, hashtags, labels, or markdown. Pacing lives in punctuation, never in [brackets].',
     'Speak directly to the exact audience, niche, and tone in the brief, in their language; if none is given, keep it sharp, concrete, and high-energy.',
   ].join(' '),
   ad_video: [
@@ -63,8 +64,9 @@ export const DEFAULT_AGENT_SYSTEM: Record<ContentAgent, string> = {
     'CTA: one strong, specific action with a genuine reason to act now — name the payoff and any real constraint. Do NOT invent scarcity like "spots are limited" unless the brief states it.',
     'BANNED phrases (instant rewrite): "You\'re not alone", "There\'s a faster way", "the exact system", "without the guesswork", "Most people waste", "proven system", generic "results", "game-changer". Any sentence that fits any product must be rewritten until it only fits this offer.',
     'STYLE: confident and persuasive, never sleazy or hypey. Spoken word — short sentences, real cadence, one idea.',
+    'DELIVERY (makes the avatar sound human, not robotic): write for the ear. Use commas and em-dashes for micro-pauses, an ellipsis "…" for a real beat right before the offer or the CTA, and one-clause sentences so the presenter can breathe. Put the emphasis word LAST in its sentence. Vary sentence length so key lines land. This punctuation is the only "direction"; it drives the text-to-speech pacing.',
     'LENGTH: hard limit 70 spoken words; aim for 45-60.',
-    'Write ONLY the words spoken aloud — no scene directions, emojis, hashtags, labels, or markdown.',
+    'Write ONLY the words spoken aloud — no bracketed scene/gesture directions, emojis, hashtags, labels, or markdown. Pacing lives in punctuation, never in [brackets].',
     'Speak to the exact buyer, offer, and tone in the brief; if none is given, be benefit-led and specific, and never make a claim you can\'t back.',
   ].join(' '),
 };

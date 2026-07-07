@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { ContentSettingsSchema, PERMISSIONS } from '@pixel/shared';
+import { ContentSettingsSchema, AvatarUploadUrlSchema, CreateAvatarSchema, VoiceUploadUrlSchema, CreateVoiceSchema, PERMISSIONS } from '@pixel/shared';
 import { asyncHandler, validateBody } from '../../middleware/validate.js';
 import { authenticate, type AuthedRequest } from '../../middleware/authenticate.js';
 import { requirePermission } from '../../middleware/rbac.js';
@@ -33,4 +33,49 @@ settingsRouter.patch(
   requirePermission(PERMISSIONS.SETTINGS_MANAGE),
   validateBody(ContentSettingsSchema),
   asyncHandler(async (req, res) => res.json(await settings.updateContentSettings(principalOf(req), req.body, ipOf(req)))),
+);
+
+/**
+ * Avatar IV (HeyGen photo avatar) creation, in two steps so the image bytes never touch the API:
+ * 1) POST /heygen/avatar/upload-url — mint a presigned PUT; the browser uploads straight to the bucket.
+ * 2) POST /heygen/avatar — hand HeyGen a presigned GET of the uploaded image; get back the new avatar id.
+ */
+settingsRouter.post(
+  '/heygen/avatar/upload-url',
+  requirePermission(PERMISSIONS.SETTINGS_MANAGE),
+  validateBody(AvatarUploadUrlSchema),
+  asyncHandler(async (req, res) => res.json(await settings.createAvatarUploadUrl(req.body.contentType))),
+);
+
+settingsRouter.post(
+  '/heygen/avatar',
+  requirePermission(PERMISSIONS.SETTINGS_MANAGE),
+  validateBody(CreateAvatarSchema),
+  asyncHandler(async (req, res) => res.json(await settings.createAvatarFromUpload(req.body.method, req.body.storageKey, req.body.name))),
+);
+
+// Poll a training avatar (Avatar V digital twin / Photo Avatar) until it's ready to use.
+settingsRouter.get(
+  '/heygen/avatar/:id/status',
+  requirePermission(PERMISSIONS.SETTINGS_MANAGE),
+  asyncHandler(async (req, res) => res.json(await settings.getDigitalTwinStatus(req.params.id))),
+);
+
+/**
+ * Voice cloning, same two-step pattern as avatars so the audio bytes never touch our API:
+ * 1) POST /heygen/voice/upload-url — presigned PUT; the browser uploads the sample to the bucket.
+ * 2) POST /heygen/voice — hand HeyGen a presigned GET of the clip; get back the new voice id.
+ */
+settingsRouter.post(
+  '/heygen/voice/upload-url',
+  requirePermission(PERMISSIONS.SETTINGS_MANAGE),
+  validateBody(VoiceUploadUrlSchema),
+  asyncHandler(async (req, res) => res.json(await settings.createVoiceUploadUrl(req.body.contentType))),
+);
+
+settingsRouter.post(
+  '/heygen/voice',
+  requirePermission(PERMISSIONS.SETTINGS_MANAGE),
+  validateBody(CreateVoiceSchema),
+  asyncHandler(async (req, res) => res.json(await settings.createVoiceFromUpload(req.body.storageKey, req.body.name))),
 );
