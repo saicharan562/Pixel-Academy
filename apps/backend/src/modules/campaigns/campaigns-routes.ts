@@ -3,7 +3,10 @@ import {
   CreateCampaignSchema,
   CampaignListQuerySchema,
   ScriptDecisionSchema,
+  ApproveScriptSchema,
   EditScriptSchema,
+  CreateFolderSchema,
+  MoveCampaignSchema,
   PERMISSIONS,
   type CampaignListQuery,
 } from '@pixel/shared';
@@ -39,10 +42,53 @@ campaignsRouter.post(
   asyncHandler(async (req, res) => res.status(201).json(await campaigns.createCampaign(principalOf(req), req.body, ipOf(req)))),
 );
 
+// NB: must precede '/:id' so it isn't captured as a campaign id.
+campaignsRouter.get(
+  '/usage',
+  requirePermission(PERMISSIONS.CONTENT_VIEW),
+  asyncHandler(async (req, res) => res.json(await campaigns.getUsage(principalOf(req)))),
+);
+
+// ── Folders (also precede '/:id') ──
+campaignsRouter.get(
+  '/folders',
+  requirePermission(PERMISSIONS.CONTENT_VIEW),
+  asyncHandler(async (req, res) => res.json(await campaigns.listFolders(principalOf(req)))),
+);
+
+campaignsRouter.post(
+  '/folders',
+  requirePermission(PERMISSIONS.CONTENT_CREATE),
+  validateBody(CreateFolderSchema),
+  asyncHandler(async (req, res) => res.status(201).json(await campaigns.createFolder(principalOf(req), req.body.name, ipOf(req)))),
+);
+
+campaignsRouter.delete(
+  '/folders/:folderId',
+  requirePermission(PERMISSIONS.CONTENT_DELETE),
+  asyncHandler(async (req, res) => {
+    await campaigns.deleteFolder(principalOf(req), req.params.folderId, ipOf(req));
+    res.status(204).send();
+  }),
+);
+
 campaignsRouter.get(
   '/:id',
   requirePermission(PERMISSIONS.CONTENT_VIEW),
   asyncHandler(async (req, res) => res.json(await campaigns.getCampaign(principalOf(req), req.params.id))),
+);
+
+campaignsRouter.post(
+  '/:id/generate',
+  requirePermission(PERMISSIONS.CONTENT_CREATE),
+  asyncHandler(async (req, res) => res.json(await campaigns.generateDraft(principalOf(req), req.params.id, ipOf(req)))),
+);
+
+campaignsRouter.patch(
+  '/:id/folder',
+  requirePermission(PERMISSIONS.CONTENT_CREATE),
+  validateBody(MoveCampaignSchema),
+  asyncHandler(async (req, res) => res.json(await campaigns.moveCampaign(principalOf(req), req.params.id, req.body.folderId, ipOf(req)))),
 );
 
 campaignsRouter.post(
@@ -54,7 +100,8 @@ campaignsRouter.post(
 campaignsRouter.post(
   '/:id/scripts/:candidateId/approve',
   requirePermission(PERMISSIONS.CONTENT_APPROVE),
-  asyncHandler(async (req, res) => res.json(await campaigns.approveScript(principalOf(req), req.params.id, req.params.candidateId, ipOf(req)))),
+  validateBody(ApproveScriptSchema),
+  asyncHandler(async (req, res) => res.json(await campaigns.approveScript(principalOf(req), req.params.id, req.params.candidateId, req.body, ipOf(req)))),
 );
 
 campaignsRouter.patch(

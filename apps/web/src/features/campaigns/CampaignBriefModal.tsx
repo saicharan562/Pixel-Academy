@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Type, Link2 } from 'lucide-react';
+import { Type, Link2, UserRound } from 'lucide-react';
 import {
   CONTENT_PLATFORM, CONTENT_AGENT, CONTENT_AGENT_META,
   type ContentPlatform, type ContentAgent, type CreateCampaignInput,
@@ -7,8 +7,9 @@ import {
 import { ApiRequestError } from '../../lib/api.js';
 import { useToast } from '../../components/ui/toast.js';
 import { titleCase } from '../../lib/format.js';
-import { Button, ErrorNote, Input, Modal, Textarea } from '../../components/ui.js';
+import { Button, ErrorNote, Input, Modal, Select, Textarea } from '../../components/ui.js';
 import { useCreateCampaign } from './api.js';
+import { useHeygenAssets } from '../settings/api.js';
 
 /**
  * Script-first brief. Collects the agent, source (topic+CTA or landing URL), a short set of
@@ -16,15 +17,17 @@ import { useCreateCampaign } from './api.js';
  * Content studio ("New video") and the Campaigns page so both flows are script-first.
  */
 export function CampaignBriefModal({
-  onClose, onCreated, title = 'New — write scripts first',
+  onClose, onCreated, title = 'New — write scripts first', folderId = null,
 }: {
   onClose: () => void;
   onCreated: (id: string) => void;
   title?: string;
+  folderId?: string | null;
 }) {
   const create = useCreateCampaign();
   const toast = useToast();
   const [err, setErr] = useState<string | null>(null);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [agent, setAgent] = useState<ContentAgent>('social_reel');
   const [mode, setMode] = useState<'topic' | 'landing'>('topic');
   const [topic, setTopic] = useState('');
@@ -36,15 +39,14 @@ export function CampaignBriefModal({
   const [keyPoints, setKeyPoints] = useState('');
   const [scriptCount, setScriptCount] = useState(5);
   const [platforms, setPlatforms] = useState<ContentPlatform[]>(['instagram']);
+  const [avatarId, setAvatarId] = useState('');
+  const [voiceId, setVoiceId] = useState('');
 
   const toggle = (p: ContentPlatform) =>
     setPlatforms((cur) => (cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p]));
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setErr(null);
-    if (platforms.length === 0) { setErr('Pick at least one platform'); return; }
-    const input: CreateCampaignInput = {
+  function buildInput(draft: boolean): CreateCampaignInput {
+    return {
       agent, platforms,
       scriptCount: Math.max(1, Math.min(20, scriptCount || 1)),
       ...(mode === 'topic' ? { topic, cta: cta || undefined } : { landingUrl }),
@@ -52,7 +54,18 @@ export function CampaignBriefModal({
       ...(tone ? { tone } : {}),
       ...(goal ? { goal } : {}),
       ...(keyPoints ? { keyPoints } : {}),
+      ...(avatarId ? { avatarId } : {}),
+      ...(voiceId ? { voiceId } : {}),
+      ...(folderId ? { folderId } : {}),
+      ...(draft ? { draft: true } : {}),
     };
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setErr(null);
+    if (platforms.length === 0) { setErr('Pick at least one platform'); return; }
+    const input = buildInput(false);
     try {
       const res = await create.mutateAsync(input);
       toast.success('Writing scripts…', `Generating ${input.scriptCount} to choose from`);
@@ -63,9 +76,32 @@ export function CampaignBriefModal({
     }
   }
 
+  async function saveDraft() {
+    setErr(null);
+    if (platforms.length === 0) { setErr('Pick at least one platform'); return; }
+    // A draft parks the brief without generating (no credit spent) — topic/URL still required.
+    if (mode === 'topic' ? !topic.trim() : !landingUrl.trim()) {
+      setErr(mode === 'topic' ? 'Add a topic to save a draft' : 'Add a landing-page URL to save a draft');
+      return;
+    }
+    setSavingDraft(true);
+    try {
+      await create.mutateAsync(buildInput(true));
+      toast.success('Saved as draft', 'Generate scripts when you’re ready');
+      onClose();
+    } catch (e2) {
+      setErr(e2 instanceof ApiRequestError ? e2.displayMessage : 'Failed to save draft');
+    } finally {
+      setSavingDraft(false);
+    }
+  }
+
   return (
     <Modal open onClose={onClose} title={title} description="Answer a few questions — the agent writes scripts for you to edit & approve before any video is made." size="lg">
       <form onSubmit={submit} className="space-y-4">
+        {/* Avatar-first: choose who presents before anything is written or rendered */}
+        <AvatarVoiceFields avatarId={avatarId} voiceId={voiceId} onAvatar={setAvatarId} onVoice={setVoiceId} />
+
         {/* Agent */}
         <div>
           <p className="mb-1.5 text-xs font-medium text-content-secondary">Agent</p>
@@ -139,10 +175,63 @@ export function CampaignBriefModal({
         {err && <ErrorNote message={err} />}
         <div className="flex justify-end gap-2 border-t border-line pt-4">
           <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" loading={create.isPending}>Write {scriptCount} script{scriptCount === 1 ? '' : 's'}</Button>
+          <Button type="button" variant="secondary" loading={savingDraft} disabled={create.isPending} onClick={() => void saveDraft()}>Save as draft</Button>
+          <Button type="submit" loading={create.isPending && !savingDraft}>Write {scriptCount} script{scriptCount === 1 ? '' : 's'}</Button>
         </div>
       </form>
     </Modal>
+  );
+}
+
+/**
+ * Avatar-first picker (Jogg pattern): pick who presents these videos, with a live preview, BEFORE
+ * writing scripts. Live HeyGen list when available; graceful fallback to manual IDs. Blank = the
+ * account default from Settings.
+ */
+function AvatarVoiceFields({ avatarId, voiceId, onAvatar, onVoice }: {
+  avatarId: string; voiceId: string; onAvatar: (v: string) => void; onVoice: (v: string) => void;
+}) {
+  const { data, isLoading, isError } = useHeygenAssets(true);
+  const avatars = data?.avatars ?? [];
+  const voices = data?.voices ?? [];
+  const selected = avatars.find((a) => a.id === avatarId);
+  return (
+    <div className="rounded-xl border border-line bg-surface-2/40 p-3">
+      <p className="mb-2 text-xs font-medium text-content-secondary">
+        Avatar & voice <span className="text-content-tertiary">· who presents these videos</span>
+      </p>
+      <div className="flex items-start gap-3">
+        <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-line bg-surface">
+          {selected?.preview
+            ? <img src={selected.preview} alt="" className="h-full w-full object-cover" />
+            : <div className="flex h-full w-full items-center justify-center text-content-tertiary"><UserRound className="h-6 w-6" /></div>}
+        </div>
+        <div className="flex-1 space-y-2">
+          {avatars.length > 0 ? (
+            <>
+              <Select value={avatarId} onChange={(e) => onAvatar(e.target.value)}>
+                <option value="">Account default avatar</option>
+                {avatars.map((a) => <option key={a.id} value={a.id}>{a.name}{a.kind === 'talking_photo' ? ' (photo)' : ''}</option>)}
+              </Select>
+              <Select value={voiceId} onChange={(e) => onVoice(e.target.value)}>
+                <option value="">Default voice</option>
+                {voices.map((v) => <option key={v.id} value={v.id}>{v.name}{v.language ? ` · ${v.language}` : ''}</option>)}
+              </Select>
+            </>
+          ) : (
+            <>
+              <Input placeholder="Avatar ID (blank = account default)" value={avatarId} onChange={(e) => onAvatar(e.target.value)} />
+              <Input placeholder="Voice ID (optional)" value={voiceId} onChange={(e) => onVoice(e.target.value)} />
+            </>
+          )}
+        </div>
+      </div>
+      <p className="mt-1.5 text-2xs text-content-tertiary">
+        {isLoading ? 'Loading your avatars… (first load can take up to a minute)'
+          : isError ? "Couldn't load the avatar list — type IDs, or leave blank for the account default."
+          : 'Every video in this campaign uses this avatar. Leave blank for the Settings default.'}
+      </p>
+    </div>
   );
 }
 

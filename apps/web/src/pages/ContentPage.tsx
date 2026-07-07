@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
-import { Clapperboard, Rocket, Plus, Check, X, RefreshCw, Trash2, Loader2 } from 'lucide-react';
+import { Clapperboard, Rocket, Plus, Check, X, RefreshCw, Trash2, Loader2, Download, Folder, FolderPlus } from 'lucide-react';
 import { CONTENT_AGENT_META, PERMISSIONS, type ContentStatus } from '@pixel/shared';
 import { useAuth } from '../lib/auth.js';
 import { ApiRequestError } from '../lib/api.js';
@@ -14,7 +14,9 @@ import {
   useContentJobs, useApproveContentJob, useRejectContentJob,
   useRegenerateContentJob, useDeleteContentJob, fetchContentVideoUrl, type ContentJobRow,
 } from '../features/content/api.js';
-import { useCampaigns } from '../features/campaigns/api.js';
+import {
+  useCampaigns, useFolders, useCreateFolder, useDeleteFolder,
+} from '../features/campaigns/api.js';
 import { CampaignCard } from '../features/campaigns/CampaignCard.js';
 import { CampaignBriefModal } from '../features/campaigns/CampaignBriefModal.js';
 
@@ -31,6 +33,7 @@ export function ContentPage() {
   const nav = useNavigate();
   const [tab, setTab] = useState<Tab>('campaigns');
   const [creating, setCreating] = useState(false);
+  const [folderId, setFolderId] = useState<string | null>(null);
 
   return (
     <div>
@@ -53,12 +56,13 @@ export function ContentPage() {
       </div>
 
       {tab === 'campaigns'
-        ? <CampaignsTab canCreate={can(PERMISSIONS.CONTENT_CREATE)} onNew={() => setCreating(true)} onOpen={(id) => nav(`/campaigns/${id}`)} />
+        ? <CampaignsTab canCreate={can(PERMISSIONS.CONTENT_CREATE)} folderId={folderId} onFolderChange={setFolderId} onNew={() => setCreating(true)} onOpen={(id) => nav(`/campaigns/${id}`)} />
         : <VideosTab />}
 
       {creating && (
         <CampaignBriefModal
           title="New content — scripts first"
+          folderId={folderId}
           onClose={() => setCreating(false)}
           onCreated={(id) => nav(`/campaigns/${id}`)}
         />
@@ -67,36 +71,124 @@ export function ContentPage() {
   );
 }
 
-function CampaignsTab({ canCreate, onNew, onOpen }: { canCreate: boolean; onNew: () => void; onOpen: (id: string) => void }) {
-  const { data, isLoading, error } = useCampaigns();
-  const rows = data?.data ?? [];
-  if (error) return <ErrorNote message={(error as ApiRequestError).displayMessage} />;
-  if (isLoading) {
-    return (
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {[0, 1, 2].map((i) => <div key={i} className="h-32 rounded-xl border border-line bg-surface-2/40" />)}
-      </div>
-    );
-  }
-  if (rows.length === 0) {
-    return (
-      <EmptyState
-        icon={Rocket} title="No campaigns yet"
-        description="Start from a topic + CTA or a landing-page link. The agent writes scripts for you to edit and approve — then renders and schedules the videos."
-        action={canCreate ? <Button icon={Plus} onClick={onNew}>New campaign</Button> : undefined}
-      />
-    );
-  }
+function FolderBar({ folderId, onFolderChange, canCreate }: { folderId: string | null; onFolderChange: (id: string | null) => void; canCreate: boolean }) {
+  const { data: folders = [] } = useFolders();
+  const createFolder = useCreateFolder();
+  const delFolder = useDeleteFolder();
+  const toast = useToast();
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+
+  const chip = (active: boolean) =>
+    `inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 text-xs transition-colors duration-1 ${
+      active ? 'border-accent/50 bg-accent/[0.08] text-content' : 'border-line text-content-secondary hover:border-line-strong'
+    }`;
+
+  const submit = () => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    createFolder.mutateAsync(trimmed)
+      .then((f) => { onFolderChange(f.id); setName(''); setAdding(false); })
+      .catch((e) => toast.error('Could not create folder', e instanceof ApiRequestError ? e.displayMessage : undefined));
+  };
+
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-      {rows.map((c) => <CampaignCard key={c.id} c={c} onOpen={() => onOpen(c.id)} />)}
+    <div className="mb-4 flex flex-wrap items-center gap-2">
+      <button type="button" className={chip(folderId === null)} onClick={() => onFolderChange(null)}>All</button>
+      {folders.map((f) => (
+        <span key={f.id} className={chip(folderId === f.id)}>
+          <button type="button" className="inline-flex items-center gap-1.5" onClick={() => onFolderChange(f.id)}>
+            <Folder className="h-3 w-3" />{f.name}
+          </button>
+          {canCreate && (
+            <button type="button" aria-label={`Delete folder ${f.name}`} className="text-content-tertiary hover:text-danger"
+              onClick={() => {
+                if (!confirm(`Delete folder "${f.name}"? Its campaigns are kept and un-filed.`)) return;
+                delFolder.mutateAsync(f.id)
+                  .then(() => { if (folderId === f.id) onFolderChange(null); })
+                  .catch((e) => toast.error('Could not delete folder', e instanceof ApiRequestError ? e.displayMessage : undefined));
+              }}>
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </span>
+      ))}
+      {canCreate && (adding ? (
+        <span className="inline-flex items-center gap-1">
+          <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Folder name"
+            className="h-7 w-32 text-xs"
+            onKeyDown={(e) => { if (e.key === 'Enter') submit(); if (e.key === 'Escape') { setAdding(false); setName(''); } }} />
+          <Button size="sm" loading={createFolder.isPending} onClick={submit}>Add</Button>
+          <Button size="sm" variant="secondary" onClick={() => { setAdding(false); setName(''); }}>Cancel</Button>
+        </span>
+      ) : (
+        <button type="button" className={chip(false)} onClick={() => setAdding(true)}>
+          <FolderPlus className="h-3 w-3" />New folder
+        </button>
+      ))}
     </div>
   );
 }
 
+function CampaignsTab({ canCreate, folderId, onFolderChange, onNew, onOpen }: {
+  canCreate: boolean; folderId: string | null; onFolderChange: (id: string | null) => void; onNew: () => void; onOpen: (id: string) => void;
+}) {
+  const { data, isLoading, error, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } = useCampaigns(folderId);
+  const rows = useMemo(() => (data?.pages ?? []).flatMap((p) => p.data), [data]);
+  const bar = <FolderBar folderId={folderId} onFolderChange={onFolderChange} canCreate={canCreate} />;
+  if (error) return <>{bar}<ErrorNote message={(error as ApiRequestError).displayMessage} onRetry={() => void refetch()} /></>;
+  if (isLoading) {
+    return (
+      <>
+        {bar}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {[0, 1, 2].map((i) => <div key={i} className="h-32 rounded-xl border border-line bg-surface-2/40" />)}
+        </div>
+      </>
+    );
+  }
+  if (rows.length === 0) {
+    return (
+      <>
+        {bar}
+        <EmptyState
+          icon={Rocket} title={folderId ? 'This folder is empty' : 'No campaigns yet'}
+          description="Start from a topic + CTA or a landing-page link. The agent writes scripts for you to edit and approve — then renders and schedules the videos."
+          action={canCreate ? <Button icon={Plus} onClick={onNew}>New campaign</Button> : undefined}
+        />
+      </>
+    );
+  }
+  return (
+    <>
+      {bar}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {rows.map((c) => <CampaignCard key={c.id} c={c} onOpen={() => onOpen(c.id)} />)}
+      </div>
+      {hasNextPage && (
+        <div className="mt-4 flex justify-center">
+          <Button variant="secondary" loading={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+            Load more
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+const JOB_FILTERS: { value: ContentStatus | 'all'; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'review', label: 'Review' },
+  { value: 'approved', label: 'Approved' },
+  { value: 'draft', label: 'Drafts' },
+  { value: 'failed', label: 'Failed' },
+];
+
 function VideosTab() {
   const [selected, setSelected] = useState<ContentJobRow | null>(null);
-  const { data, isLoading, error, hasNextPage, isFetchingNextPage, fetchNextPage } = useContentJobs();
+  const [filter, setFilter] = useState<ContentStatus | 'all'>('all');
+  const { data, isLoading, error, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } =
+    useContentJobs(filter === 'all' ? {} : { status: filter });
   const rows = useMemo(() => (data?.pages ?? []).flatMap((p) => p.data), [data]);
 
   // Keep the open detail modal in sync with polled data (status changes live).
@@ -105,11 +197,24 @@ function VideosTab() {
     [rows, selected],
   );
 
-  const stats = useMemo(() => ({
-    review: rows.filter((r) => r.status === 'review').length,
-    rendering: rows.filter((r) => LIVE.includes(r.status)).length,
-    approved: rows.filter((r) => r.status === 'approved' || r.status === 'published').length,
-  }), [rows]);
+  // Prefer whole-scope counts from the API (accurate regardless of how many pages are loaded);
+  // fall back to counting loaded rows if an older API response omits them.
+  const stats = useMemo(() => {
+    const counts = data?.pages?.[0]?.counts;
+    if (counts) {
+      const n = (s: ContentStatus) => counts[s] ?? 0;
+      return {
+        review: n('review'),
+        rendering: LIVE.reduce((sum, s) => sum + n(s), 0),
+        approved: n('approved') + n('published'),
+      };
+    }
+    return {
+      review: rows.filter((r) => r.status === 'review').length,
+      rendering: rows.filter((r) => LIVE.includes(r.status)).length,
+      approved: rows.filter((r) => r.status === 'approved' || r.status === 'published').length,
+    };
+  }, [data, rows]);
 
   return (
     <div>
@@ -119,16 +224,34 @@ function VideosTab() {
         <SummaryTile label="Approved" value={stats.approved} tone="green" />
       </div>
 
+      {/* Filter the board by status (Drafts / Review / Approved / Failed) */}
+      <div className="mb-4 flex flex-wrap gap-2">
+        {JOB_FILTERS.map((f) => {
+          const on = filter === f.value;
+          return (
+            <button key={f.value} type="button" onClick={() => setFilter(f.value)}
+              className={`rounded-lg border px-3 py-1 text-xs transition-colors duration-1 ${
+                on ? 'border-accent/50 bg-accent/[0.08] text-content' : 'border-line text-content-secondary hover:border-line-strong'
+              }`}>
+              {f.label}
+            </button>
+          );
+        })}
+      </div>
+
       {error ? (
-        <ErrorNote message={(error as ApiRequestError).displayMessage} />
+        <ErrorNote message={(error as ApiRequestError).displayMessage} onRetry={() => void refetch()} />
       ) : isLoading ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {[0, 1, 2].map((i) => <div key={i} className="h-40 rounded-xl border border-line bg-surface-2/40" />)}
         </div>
       ) : rows.length === 0 ? (
         <EmptyState
-          icon={Clapperboard} title="No videos yet"
-          description="Approve a script in a campaign — its avatar video renders and lands here for review."
+          icon={Clapperboard}
+          title={filter === 'all' ? 'No videos yet' : 'Nothing here'}
+          description={filter === 'all'
+            ? 'Approve a script in a campaign — its avatar video renders and lands here for review.'
+            : `No videos with status "${titleCase(filter)}". Try a different filter.`}
         />
       ) : (
         <>
@@ -187,7 +310,7 @@ function JobCard({ job, onOpen }: { job: ContentJobRow; onOpen: () => void }) {
         <Badge tone="violet">{CONTENT_AGENT_META[job.agentType].label}</Badge>
         {job.platforms.map((p) => <Badge key={p} tone="blue">{titleCase(p)}</Badge>)}
         {job.status === 'review' && job.videoStorageKey && <Badge tone="green">Video ready</Badge>}
-        {job.error && job.status !== 'failed' && <span className="text-2xs text-content-tertiary">stub</span>}
+        {job.error && job.status !== 'failed' && <Badge tone="amber">Template mode</Badge>}
       </div>
     </motion.div>
   );
@@ -264,12 +387,19 @@ function ReviewModal({ job, onClose }: { job: ContentJobRow; onClose: () => void
         )}
 
         <div className="flex items-center justify-between border-t border-line pt-4">
-          {can(PERMISSIONS.CONTENT_DELETE) ? (
-            <Button type="button" variant="danger" icon={Trash2} loading={del.isPending}
-              onClick={() => { if (confirm('Delete this video?')) void act(() => del.mutateAsync(job.id), 'Deleted'); }}>
-              Delete
-            </Button>
-          ) : <span />}
+          <div className="flex gap-2">
+            {can(PERMISSIONS.CONTENT_DELETE) && (
+              <Button type="button" variant="danger" icon={Trash2} loading={del.isPending}
+                onClick={() => { if (confirm('Delete this video?')) void act(() => del.mutateAsync(job.id), 'Deleted'); }}>
+                Delete
+              </Button>
+            )}
+            {videoUrl && (
+              <a href={videoUrl} download className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-sm text-content-secondary transition-colors duration-1 hover:border-line-strong hover:text-content">
+                <Download className="h-4 w-4" />Download
+              </a>
+            )}
+          </div>
 
           <div className="flex gap-2">
             {canRegen && can(PERMISSIONS.CONTENT_CREATE) && (

@@ -824,6 +824,9 @@ model ContentCampaign {
   cta             String?
   landingUrl      String?   @map("landing_url")
   brief           String? // derived/extra guidance handed to the script writer
+  avatarId        String?   @map("avatar_id") // HeyGen avatar for this campaign's videos (blank → account default)
+  voiceId         String?   @map("voice_id")
+  folderId        String?   @map("folder_id") @db.Uuid // optional organizing folder
   platforms       String[] // default post targets: instagram | youtube
   scriptCount     Int       @default(10) @map("script_count")
   status          String    @default("scripting") // CAMPAIGN_STATUS
@@ -837,7 +840,21 @@ model ContentCampaign {
 
   @@index([status], name: "idx_campaign_status")
   @@index([createdByUserId], name: "idx_campaign_creator")
+  @@index([folderId], name: "idx_campaign_folder")
   @@map("content_campaigns")
+}
+
+/// A folder for organizing campaigns (§ Content). Scoped per creator like campaigns.
+model ContentFolder {
+  id              String    @id @db.Uuid
+  name            String
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz
+
+  @@index([createdByUserId], name: "idx_folder_creator")
+  @@map("content_folders")
 }
 
 /// One of the N script variations proposed for a campaign. Approving a candidate spawns a

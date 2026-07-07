@@ -3,6 +3,7 @@ import type {
   CreateCampaignInput,
   CampaignListQuery,
   ScriptDecisionInput,
+  ApproveScriptInput,
   EditScriptInput,
 } from '@pixel/shared';
 import { ROLE } from '@pixel/shared';
@@ -12,6 +13,7 @@ import { notFound, conflict, unprocessable } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { cursorArgs, toPage } from '../../lib/pagination.js';
 import { writeAudit } from '../audit/audit-service.js';
+import { chargeSpend, getSpendStatus } from '../../lib/spend-guard.js';
 import { enqueueCampaignScripts, enqueueContentRender } from '../../jobs/queues.js';
 
 /**
@@ -23,6 +25,7 @@ import { enqueueCampaignScripts, enqueueContentRender } from '../../jobs/queues.
 
 const campaignSelect = {
   id: true, source: true, agentType: true, topic: true, cta: true, landingUrl: true, brief: true,
+  avatarId: true, voiceId: true, folderId: true,
   platforms: true, scriptCount: true, status: true, error: true,
   createdByUserId: true, createdAt: true, updatedAt: true,
 } as const;
@@ -43,9 +46,11 @@ export async function listCampaigns(principal: AuthPrincipal, query: CampaignLis
   const where = {
     ...scopeWhere(principal),
     ...(query.status ? { status: query.status } : {}),
+    ...(query.folderId ? { folderId: query.folderId } : {}),
     ...(query.search ? { topic: { contains: query.search, mode: 'insensitive' as const } } : {}),
   };
-  const rows = await prisma.contentCampaign.findMany({ where, select: campaignSelect, ...cursorArgs(query.limit, query.cursor) });
+  // Newest first so a freshly-created campaign leads the list (ids are uuidv7).
+  const rows = await prisma.contentCampaign.findMany({ where, select: campaignSelect, ...cursorArgs(query.limit, query.cursor, 'desc') });
   return toPage(rows, query.limit);
 }
 
@@ -83,7 +88,14 @@ function composeBrief(input: CreateCampaignInput): string | null {
   return parts.length ? parts.join('\n') : null;
 }
 
+/** Today's spend + the user's cap, for the UI usage indicator. */
+export async function getUsage(principal: AuthPrincipal) {
+  return getSpendStatus(principal.userId);
+}
+
 export async function createCampaign(principal: AuthPrincipal, input: CreateCampaignInput, ip: string | null) {
+  // A draft just parks the brief — no scripts generated yet, so no spend and no queue.
+  if (!input.draft) await chargeSpend(principal.userId, 'script_batch');
   const source = input.landingUrl ? 'landing' : 'topic';
   const id = uuidv7();
   const campaign = await prisma.contentCampaign.create({
@@ -95,25 +107,88 @@ export async function createCampaign(principal: AuthPrincipal, input: CreateCamp
       cta: input.cta ?? null,
       landingUrl: input.landingUrl ?? null,
       brief: composeBrief(input),
+      avatarId: input.avatarId ?? null,
+      voiceId: input.voiceId ?? null,
+      folderId: input.folderId ?? null,
       platforms: input.platforms,
       scriptCount: input.scriptCount,
-      status: 'scripting',
+      status: input.draft ? 'draft' : 'scripting',
       createdByUserId: principal.userId,
     },
     select: campaignSelect,
   });
-  try {
-    await enqueueCampaignScripts({ campaignId: id });
-  } catch (err) {
-    await prisma.contentCampaign.delete({ where: { id } }).catch(() => undefined);
-    logger.error({ err: (err as Error).message }, '[content] campaign enqueue failed; rolled back');
-    throw conflict('Could not start the campaign — the job system is temporarily unavailable. Try again.');
+  if (!input.draft) {
+    try {
+      await enqueueCampaignScripts({ campaignId: id });
+    } catch (err) {
+      await prisma.contentCampaign.delete({ where: { id } }).catch(() => undefined);
+      logger.error({ err: (err as Error).message }, '[content] campaign enqueue failed; rolled back');
+      throw conflict('Could not start the campaign — the job system is temporarily unavailable. Try again.');
+    }
   }
   await writeAudit({
-    actorId: principal.userId, action: 'campaign.create', entityType: 'content_campaign', entityId: id,
+    actorId: principal.userId, action: input.draft ? 'campaign.draft' : 'campaign.create',
+    entityType: 'content_campaign', entityId: id,
     after: { source, topic: input.topic ?? null, landingUrl: input.landingUrl ?? null }, ip,
   });
   return campaign;
+}
+
+/** Start generating scripts for a parked draft (charges spend + enqueues). */
+export async function generateDraft(principal: AuthPrincipal, id: string, ip: string | null) {
+  const campaign = await loadCampaign(principal, id);
+  if (campaign.status !== 'draft') throw conflict(`Only a draft can be started (status: ${campaign.status})`);
+  await chargeSpend(principal.userId, 'script_batch');
+  await prisma.contentCampaign.update({ where: { id }, data: { status: 'scripting', error: null } });
+  try {
+    await enqueueCampaignScripts({ campaignId: id });
+  } catch (err) {
+    await prisma.contentCampaign.update({ where: { id }, data: { status: 'draft' } }).catch(() => undefined);
+    logger.error({ err: (err as Error).message }, '[content] draft generate enqueue failed');
+    throw conflict('Could not start the campaign — the job system is temporarily unavailable. Try again.');
+  }
+  await writeAudit({ actorId: principal.userId, action: 'campaign.generate', entityType: 'content_campaign', entityId: id, ip });
+  return getCampaign(principal, id);
+}
+
+// ───────────────────────── Folders ─────────────────────────
+export async function listFolders(principal: AuthPrincipal) {
+  return prisma.contentFolder.findMany({
+    where: { createdByUserId: principal.userId, deletedAt: null },
+    orderBy: { createdAt: 'asc' },
+    select: { id: true, name: true, createdAt: true },
+  });
+}
+
+export async function createFolder(principal: AuthPrincipal, name: string, ip: string | null) {
+  const id = uuidv7();
+  const folder = await prisma.contentFolder.create({
+    data: { id, name, createdByUserId: principal.userId },
+    select: { id: true, name: true, createdAt: true },
+  });
+  await writeAudit({ actorId: principal.userId, action: 'folder.create', entityType: 'content_folder', entityId: id, after: { name }, ip });
+  return folder;
+}
+
+export async function deleteFolder(principal: AuthPrincipal, id: string, ip: string | null) {
+  const folder = await prisma.contentFolder.findFirst({ where: { id, createdByUserId: principal.userId, deletedAt: null }, select: { id: true } });
+  if (!folder) throw notFound();
+  // Un-file the folder's campaigns (don't delete them), then soft-delete the folder.
+  await prisma.contentCampaign.updateMany({ where: { folderId: id }, data: { folderId: null } });
+  await prisma.contentFolder.update({ where: { id }, data: { deletedAt: new Date() } });
+  await writeAudit({ actorId: principal.userId, action: 'folder.delete', entityType: 'content_folder', entityId: id, ip });
+}
+
+/** Move a campaign into a folder (or out of any folder when folderId is null). */
+export async function moveCampaign(principal: AuthPrincipal, id: string, folderId: string | null, ip: string | null) {
+  await loadCampaign(principal, id);
+  if (folderId) {
+    const folder = await prisma.contentFolder.findFirst({ where: { id: folderId, createdByUserId: principal.userId, deletedAt: null }, select: { id: true } });
+    if (!folder) throw notFound('Folder not found');
+  }
+  await prisma.contentCampaign.update({ where: { id }, data: { folderId } });
+  await writeAudit({ actorId: principal.userId, action: 'campaign.move', entityType: 'content_campaign', entityId: id, after: { folderId }, ip });
+  return getCampaign(principal, id);
 }
 
 /** Re-run script generation (e.g. to get a fresh batch). Allowed once scripts exist or failed. */
@@ -129,7 +204,7 @@ export async function regenerateScripts(principal: AuthPrincipal, id: string, ip
 }
 
 /** Approve one script candidate → spawn a video (ContentJob) that renders via the existing pipeline. */
-export async function approveScript(principal: AuthPrincipal, id: string, candidateId: string, ip: string | null) {
+export async function approveScript(principal: AuthPrincipal, id: string, candidateId: string, input: ApproveScriptInput, ip: string | null) {
   const campaign = await loadCampaign(principal, id);
   const candidate = await prisma.scriptCandidate.findFirst({ where: { id: candidateId, campaignId: id } });
   if (!candidate) throw notFound();
@@ -138,6 +213,7 @@ export async function approveScript(principal: AuthPrincipal, id: string, candid
   if (candidate.model === 'stub') {
     throw unprocessable('This script was generated in stub mode (no AI writer configured). Set up Gemini in Settings and regenerate before approving.');
   }
+  await chargeSpend(principal.userId, 'render'); // cost governor — a render is the expensive action
 
   const jobId = uuidv7();
   try {
@@ -153,6 +229,10 @@ export async function approveScript(principal: AuthPrincipal, id: string, candid
           caption: candidate.caption,
           status: 'draft',
           platforms: campaign.platforms,
+          // Avatar/voice resolution: per-approval override → campaign's brief choice → account
+          // default (null lets the render worker fall back to Settings).
+          avatarId: input.avatarId ?? campaign.avatarId ?? null,
+          voiceId: input.voiceId ?? campaign.voiceId ?? null,
           campaignId: id,
           scriptCandidateId: candidateId,
           createdByUserId: principal.userId,

@@ -2,19 +2,21 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { useState } from 'react';
 import {
-  ArrowLeft, Check, X, RefreshCw, Loader2, PenLine, Pencil, Clapperboard, CalendarClock, CheckCircle2, AlertTriangle,
+  ArrowLeft, Check, X, RefreshCw, Loader2, PenLine, Pencil, Clapperboard, CalendarClock, CheckCircle2, AlertTriangle, Trash2,
 } from 'lucide-react';
 import { CONTENT_PLATFORM, PERMISSIONS, type CampaignStatus, type ContentStatus, type ContentPlatform } from '@pixel/shared';
 import { useAuth } from '../lib/auth.js';
 import { ApiRequestError } from '../lib/api.js';
 import { useToast } from '../components/ui/toast.js';
 import { titleCase } from '../lib/format.js';
-import { Badge, Button, ErrorNote, Input, PageHeader, Textarea, type Tone } from '../components/ui.js';
+import { Badge, Button, ErrorNote, Input, PageHeader, Select, Textarea, type Tone } from '../components/ui.js';
 import {
   useCampaign, useApproveScript, useRejectScript, useEditScript, useRegenerateScripts,
-  useScheduleContent, useCancelPost,
+  useScheduleContent, useCancelPost, useRetryPost, useDeleteCampaign, useGenerateDraft,
   type ScriptCandidate, type CampaignVideo, type ScheduledPostRow,
 } from '../features/campaigns/api.js';
+import { useRegenerateContentJob } from '../features/content/api.js';
+import { useHeygenAssets } from '../features/settings/api.js';
 
 /** The three "levels" of a campaign. */
 const LEVELS = [
@@ -24,7 +26,7 @@ const LEVELS = [
 ] as const;
 
 function levelFor(status: CampaignStatus): number {
-  if (status === 'scripting' || status === 'scripts_ready' || status === 'failed') return 0;
+  if (status === 'draft' || status === 'scripting' || status === 'scripts_ready' || status === 'failed') return 0;
   if (status === 'producing') return 1;
   return 2; // scheduled | done
 }
@@ -38,7 +40,22 @@ export function CampaignDetailPage() {
   const { id = '' } = useParams();
   const nav = useNavigate();
   const { can } = useAuth();
+  const toast = useToast();
+  const del = useDeleteCampaign();
   const { data: c, isLoading, error } = useCampaign(id);
+  // Approve-time avatar/voice: seed from the campaign's brief choice; the picker can override.
+  const [renderAvatarId, setRenderAvatarId] = useState<string | null>(null);
+  const [renderVoiceId, setRenderVoiceId] = useState<string | null>(null);
+  const avatarValue = renderAvatarId ?? c?.avatarId ?? '';
+  const voiceValue = renderVoiceId ?? c?.voiceId ?? '';
+
+  const onDelete = () => {
+    if (!confirm('Delete this campaign and its scripts? This cannot be undone.')) return;
+    del.mutate(id, {
+      onSuccess: () => { toast.success('Campaign deleted'); nav('/content'); },
+      onError: (e) => toast.error('Delete failed', e instanceof ApiRequestError ? e.displayMessage : undefined),
+    });
+  };
 
   if (error) return <div><BackBtn onClick={() => nav('/content')} /><ErrorNote message={(error as ApiRequestError).displayMessage} /></div>;
   if (isLoading || !c) return <div className="h-64 rounded-xl border border-line bg-surface-2/40" />;
@@ -53,6 +70,9 @@ export function CampaignDetailPage() {
       <PageHeader
         title={c.topic || c.landingUrl || 'Campaign'}
         subtitle={c.cta ? `CTA: ${c.cta}` : c.source === 'landing' ? 'From landing page' : 'Topic campaign'}
+        action={can(PERMISSIONS.CONTENT_DELETE) && (
+          <Button variant="danger" icon={Trash2} loading={del.isPending} onClick={onDelete}>Delete</Button>
+        )}
       />
 
       {/* Level stepper */}
@@ -90,7 +110,18 @@ export function CampaignDetailPage() {
 
       {/* Level 1 — scripts */}
       <Section title={`Level 1 · Pick your winners (${approvedCount} approved)`}>
-        {c.status === 'scripting' ? (
+        {can(PERMISSIONS.CONTENT_APPROVE) && c.candidates.some((s) => s.status === 'proposed') && (
+          <RenderTargetPicker
+            avatarId={avatarValue} voiceId={voiceValue}
+            onAvatar={setRenderAvatarId} onVoice={setRenderVoiceId}
+          />
+        )}
+        {c.status === 'draft' ? (
+          <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-line bg-surface-2/30 p-8 text-center">
+            <p className="text-sm text-content-secondary">This is a draft — no scripts written yet.</p>
+            {can(PERMISSIONS.CONTENT_CREATE) && <GenerateBtn id={id} count={c.scriptCount} />}
+          </div>
+        ) : c.status === 'scripting' ? (
           <div className="flex h-28 items-center justify-center gap-2 rounded-xl border border-line bg-surface-2/40 text-content-tertiary">
             <Loader2 className="h-5 w-5 animate-spin" /> Writing {c.scriptCount} scripts…
           </div>
@@ -114,7 +145,8 @@ export function CampaignDetailPage() {
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   {ranked.map((s) => (
                     <ScriptCard key={s.id} campaignId={id} s={s} isTop={s.id === topId}
-                      canApprove={can(PERMISSIONS.CONTENT_APPROVE)} canEdit={can(PERMISSIONS.CONTENT_CREATE)} />
+                      canApprove={can(PERMISSIONS.CONTENT_APPROVE)} canEdit={can(PERMISSIONS.CONTENT_CREATE)}
+                      avatarId={avatarValue} voiceId={voiceValue} />
                   ))}
                 </div>
               </>
@@ -130,7 +162,7 @@ export function CampaignDetailPage() {
       {c.videos.length > 0 && (
         <Section title="Level 2 · Videos rendering & review">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {c.videos.map((v) => <VideoCard key={v.id} v={v} />)}
+            {c.videos.map((v) => <VideoCard key={v.id} v={v} canRegen={can(PERMISSIONS.CONTENT_CREATE)} />)}
           </div>
           <p className="mt-2 text-xs text-content-tertiary">
             Approve rendered videos in the <Link to="/content" className="text-accent hover:underline">Content studio</Link>.
@@ -181,8 +213,9 @@ function scoreTone(score: number): Tone {
   return score >= 75 ? 'green' : score >= 50 ? 'amber' : 'red';
 }
 
-function ScriptCard({ campaignId, s, canApprove, canEdit, isTop }: {
+function ScriptCard({ campaignId, s, canApprove, canEdit, isTop, avatarId, voiceId }: {
   campaignId: string; s: ScriptCandidate; canApprove: boolean; canEdit: boolean; isTop: boolean;
+  avatarId: string; voiceId: string;
 }) {
   const toast = useToast();
   const approve = useApproveScript(campaignId);
@@ -249,7 +282,7 @@ function ScriptCard({ campaignId, s, canApprove, canEdit, isTop }: {
               {canApprove && (
                 <>
                   <Button variant="secondary" icon={X} loading={busy} onClick={() => void act(() => reject.mutateAsync(s.id), 'Rejected')}>Skip</Button>
-                  <Button icon={Check} loading={busy} onClick={() => void act(() => approve.mutateAsync(s.id), 'Approved → rendering')}>Approve → render</Button>
+                  <Button icon={Check} loading={busy} onClick={() => { if (confirm('Approve this script and start rendering? This uses a HeyGen render credit and can\'t be undone.')) void act(() => approve.mutateAsync({ candidateId: s.id, avatarId: avatarId || undefined, voiceId: voiceId || undefined }), 'Approved → rendering'); }}>Approve → render · 1 credit</Button>
                 </>
               )}
             </div>
@@ -260,7 +293,9 @@ function ScriptCard({ campaignId, s, canApprove, canEdit, isTop }: {
   );
 }
 
-function VideoCard({ v }: { v: CampaignVideo }) {
+function VideoCard({ v, canRegen }: { v: CampaignVideo; canRegen: boolean }) {
+  const toast = useToast();
+  const regen = useRegenerateContentJob();
   const live = ['draft', 'scripting', 'rendering', 'editing'].includes(v.status as ContentStatus);
   return (
     <div className="rounded-xl border border-line bg-surface-2 p-4">
@@ -272,6 +307,17 @@ function VideoCard({ v }: { v: CampaignVideo }) {
       </div>
       {v.caption && <p className="mt-2 line-clamp-2 text-xs text-content-tertiary">{v.caption}</p>}
       {v.error && v.status === 'failed' && <p className="mt-2 text-xs text-danger">{v.error}</p>}
+      {v.status === 'failed' && canRegen && (
+        <div className="mt-3 flex justify-end">
+          <Button variant="secondary" size="sm" icon={RefreshCw} loading={regen.isPending}
+            onClick={() => regen.mutate(v.id, {
+              onSuccess: () => toast.success('Regenerating video'),
+              onError: (e) => toast.error('Failed', e instanceof ApiRequestError ? e.displayMessage : undefined),
+            })}>
+            Regenerate
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -287,7 +333,16 @@ function ScheduleCard({ campaignId, video, defaultPlatforms, posts, canSchedule 
   const toast = useToast();
   const schedule = useScheduleContent(campaignId);
   const cancel = useCancelPost(campaignId);
-  const [platforms, setPlatforms] = useState<ContentPlatform[]>(defaultPlatforms);
+  const retry = useRetryPost(campaignId);
+  // A platform with a live post (scheduled/publishing/posted) can't be scheduled again — that
+  // would double-publish. Only platforms with no post, or a failed/canceled one, are schedulable.
+  const activePlatforms = new Set(
+    posts.filter((p) => p.status !== 'failed' && p.status !== 'canceled').map((p) => p.platform),
+  );
+  const schedulable = CONTENT_PLATFORM.filter((p) => !activePlatforms.has(p));
+  const [platforms, setPlatforms] = useState<ContentPlatform[]>(
+    () => defaultPlatforms.filter((p) => !activePlatforms.has(p)),
+  );
   // Default the picker to ~1 hour out, formatted for datetime-local.
   const [when, setWhen] = useState(() => {
     const d = new Date(Date.now() + 60 * 60_000);
@@ -299,10 +354,11 @@ function ScheduleCard({ campaignId, video, defaultPlatforms, posts, canSchedule 
     setPlatforms((cur) => (cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p]));
 
   async function submit() {
-    if (platforms.length === 0) { toast.error('Pick at least one platform'); return; }
+    const toSend = platforms.filter((p) => !activePlatforms.has(p));
+    if (toSend.length === 0) { toast.error('Pick at least one platform'); return; }
     try {
-      await schedule.mutateAsync({ contentJobId: video.id, platforms, scheduledAt: new Date(when).toISOString() });
-      toast.success('Scheduled', `${platforms.length} post(s) queued`);
+      await schedule.mutateAsync({ contentJobId: video.id, platforms: toSend, scheduledAt: new Date(when).toISOString() });
+      toast.success('Scheduled', `${toSend.length} post(s) queued`);
     } catch (e) {
       toast.error('Schedule failed', e instanceof ApiRequestError ? e.displayMessage : undefined);
     }
@@ -330,19 +386,32 @@ function ScheduleCard({ campaignId, video, defaultPlatforms, posts, canSchedule 
                 <a href={p.externalUrl} target="_blank" rel="noreferrer" className="text-accent hover:underline">View</a>
               ) : p.status === 'scheduled' && canSchedule ? (
                 <button onClick={() => cancel.mutate(p.id)} className="text-danger hover:underline">Cancel</button>
-              ) : p.status === 'failed' && p.error ? (
-                <span className="max-w-[50%] truncate text-danger" title={p.error}>{p.error}</span>
+              ) : p.status === 'failed' ? (
+                <span className="flex items-center gap-2">
+                  {p.error && <span className="max-w-[8rem] truncate text-danger" title={p.error}>{p.error}</span>}
+                  {canSchedule && (
+                    <button
+                      onClick={() => retry.mutate(p.id, {
+                        onSuccess: () => toast.success('Retrying post…'),
+                        onError: (e) => toast.error('Retry failed', e instanceof ApiRequestError ? e.displayMessage : undefined),
+                      })}
+                      className="text-accent hover:underline"
+                    >
+                      Retry
+                    </button>
+                  )}
+                </span>
               ) : null}
             </div>
           ))}
         </div>
       )}
 
-      {/* scheduler */}
-      {canSchedule && (
+      {/* scheduler — only for platforms that don't already have a live post */}
+      {canSchedule && schedulable.length > 0 && (
         <div className="space-y-2 border-t border-line pt-3">
           <div className="flex flex-wrap gap-2">
-            {CONTENT_PLATFORM.map((p) => {
+            {schedulable.map((p) => {
               const on = platforms.includes(p);
               return (
                 <button key={p} type="button" onClick={() => toggle(p)}
@@ -355,12 +424,79 @@ function ScheduleCard({ campaignId, video, defaultPlatforms, posts, canSchedule 
             })}
           </div>
           <Input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+          <p className="text-2xs text-content-tertiary">
+            Times are in your local timezone ({Intl.DateTimeFormat().resolvedOptions().timeZone}).
+          </p>
           <div className="flex justify-end">
             <Button icon={CalendarClock} loading={schedule.isPending} onClick={() => void submit()}>Schedule post</Button>
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Choose the HeyGen avatar/voice for the videos this campaign will render, BEFORE approving a
+ * script. Applies to every "Approve → render" below; blank = the account default from Settings.
+ * Falls back to manual ID entry if the live asset list can't be loaded (e.g. no Settings access).
+ */
+function RenderTargetPicker({ avatarId, voiceId, onAvatar, onVoice }: {
+  avatarId: string; voiceId: string; onAvatar: (v: string) => void; onVoice: (v: string) => void;
+}) {
+  const { data, isLoading, isError } = useHeygenAssets(true);
+  const avatars = data?.avatars ?? [];
+  const voices = data?.voices ?? [];
+  const selected = avatars.find((a) => a.id === avatarId);
+  return (
+    <div className="mb-3 rounded-xl border border-line bg-surface-2/40 p-3">
+      <p className="mb-2 text-2xs font-medium uppercase tracking-wider text-content-tertiary">Avatar & voice for these videos</p>
+      <div className="flex items-start gap-3">
+        <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-line bg-surface">
+          {selected?.preview
+            ? <img src={selected.preview} alt="" className="h-full w-full object-cover" />
+            : <div className="flex h-full w-full items-center justify-center text-content-tertiary"><Clapperboard className="h-5 w-5" /></div>}
+        </div>
+        <div className="flex-1">
+          {avatars.length > 0 ? (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Select value={avatarId} onChange={(e) => onAvatar(e.target.value)}>
+                <option value="">Account default</option>
+                {avatars.map((a) => <option key={a.id} value={a.id}>{a.name}{a.kind === 'talking_photo' ? ' (photo)' : ''}</option>)}
+              </Select>
+              <Select value={voiceId} onChange={(e) => onVoice(e.target.value)}>
+                <option value="">Default voice</option>
+                {voices.map((v) => <option key={v.id} value={v.id}>{v.name}{v.language ? ` · ${v.language}` : ''}</option>)}
+              </Select>
+            </div>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Input placeholder="Avatar ID (blank = default)" value={avatarId} onChange={(e) => onAvatar(e.target.value)} />
+              <Input placeholder="Voice ID (optional)" value={voiceId} onChange={(e) => onVoice(e.target.value)} />
+            </div>
+          )}
+        </div>
+      </div>
+      <p className="mt-1.5 text-2xs text-content-tertiary">
+        {isLoading ? 'Loading your avatars… (first load can take up to a minute)'
+          : isError ? "Couldn't load the avatar list — enter IDs manually, or leave blank for the account default."
+          : 'Applies to every script you approve → render below · each approval renders 1 video.'}
+      </p>
+    </div>
+  );
+}
+
+function GenerateBtn({ id, count }: { id: string; count: number }) {
+  const generate = useGenerateDraft();
+  const toast = useToast();
+  return (
+    <Button icon={PenLine} loading={generate.isPending}
+      onClick={() => generate.mutate(id, {
+        onSuccess: () => toast.success('Writing scripts…'),
+        onError: (e) => toast.error('Failed', e instanceof ApiRequestError ? e.displayMessage : undefined),
+      })}>
+      Generate {count} script{count === 1 ? '' : 's'} · 1 credit
+    </Button>
   );
 }
 

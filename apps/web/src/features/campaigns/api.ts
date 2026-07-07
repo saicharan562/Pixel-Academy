@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   CampaignStatus, ContentPlatform, ContentAgent, ScriptStatus, ContentStatus, CreateCampaignInput,
 } from '@pixel/shared';
@@ -15,6 +15,9 @@ export interface CampaignRow {
   platforms: ContentPlatform[];
   scriptCount: number;
   status: CampaignStatus;
+  avatarId: string | null;
+  voiceId: string | null;
+  folderId: string | null;
   error: string | null;
   createdByUserId: string;
   createdAt: string;
@@ -60,12 +63,64 @@ export interface CampaignDetail extends CampaignRow {
 interface Page<T> { data: T[]; nextCursor: string | null }
 
 const LIVE: CampaignStatus[] = ['scripting', 'producing'];
+const CAMPAIGN_PAGE_SIZE = 30;
 
-export function useCampaigns() {
-  return useQuery({
-    queryKey: ['campaigns'],
-    queryFn: () => api.get<Page<CampaignRow>>('/campaigns?limit=100'),
-    refetchInterval: (q) => (q.state.data?.data.some((c) => LIVE.includes(c.status)) ? 4000 : false),
+/** Paginated, newest-first campaign list. Polls while anything is scripting/producing. */
+export function useCampaigns(folderId?: string | null) {
+  return useInfiniteQuery({
+    queryKey: ['campaigns', folderId ?? null],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => {
+      const qs = new URLSearchParams({ limit: String(CAMPAIGN_PAGE_SIZE) });
+      if (pageParam) qs.set('cursor', pageParam);
+      if (folderId) qs.set('folderId', folderId);
+      return api.get<Page<CampaignRow>>(`/campaigns?${qs}`);
+    },
+    getNextPageParam: (last) => last.nextCursor,
+    refetchInterval: (q) => {
+      const pages = q.state.data?.pages ?? [];
+      return pages.some((p) => p.data.some((c) => LIVE.includes(c.status))) ? 4000 : false;
+    },
+  });
+}
+
+export interface FolderRow { id: string; name: string; createdAt: string }
+
+export function useFolders() {
+  return useQuery({ queryKey: ['folders'], queryFn: () => api.get<FolderRow[]>('/campaigns/folders') });
+}
+
+export function useCreateFolder() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => api.post<FolderRow>('/campaigns/folders', { name }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['folders'] }),
+  });
+}
+
+export function useDeleteFolder() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.del<void>(`/campaigns/folders/${id}`),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['folders'] });
+      void qc.invalidateQueries({ queryKey: ['campaigns'] });
+    },
+  });
+}
+
+/** Start generating scripts for a parked draft. */
+export function useGenerateDraft() {
+  return useCampaignMutation((id: string) => api.post<CampaignDetail>(`/campaigns/${id}/generate`, {}));
+}
+
+/** Move a campaign into a folder (folderId=null unfiles it). */
+export function useMoveCampaign() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, folderId }: { id: string; folderId: string | null }) =>
+      api.patch<CampaignDetail>(`/campaigns/${id}/folder`, { folderId }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['campaigns'] }),
   });
 }
 
@@ -111,7 +166,8 @@ export function useRegenerateScripts() {
 export function useApproveScript(campaignId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (candidateId: string) => api.post<CampaignDetail>(`/campaigns/${campaignId}/scripts/${candidateId}/approve`, {}),
+    mutationFn: ({ candidateId, avatarId, voiceId }: { candidateId: string; avatarId?: string; voiceId?: string }) =>
+      api.post<CampaignDetail>(`/campaigns/${campaignId}/scripts/${candidateId}/approve`, { avatarId, voiceId }),
     onSuccess: (data) => qc.setQueryData(['campaign', campaignId], data),
   });
 }
@@ -146,6 +202,15 @@ export function useCancelPost(campaignId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (postId: string) => api.post<void>(`/content/posts/${postId}/cancel`, {}),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['campaign', campaignId] }),
+  });
+}
+
+/** Re-queue a failed post to publish now. */
+export function useRetryPost(campaignId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (postId: string) => api.post<{ retried: boolean }>(`/content/posts/${postId}/retry`, {}),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['campaign', campaignId] }),
   });
 }
