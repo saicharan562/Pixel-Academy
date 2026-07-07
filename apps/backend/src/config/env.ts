@@ -68,6 +68,9 @@ const EnvSchema = z.object({
   // mode (no real render) so the queue + review flow can be exercised end-to-end.
   HEYGEN_API_KEY: z.string().optional(),
   HEYGEN_AVATAR_ID: z.string().optional(), // your ready avatar's id (per-job override allowed)
+  // How the configured avatar renders: a standard reusable avatar, or an Avatar IV
+  // "talking photo" that HeyGen renders via the talking_photo character branch.
+  HEYGEN_AVATAR_KIND: z.enum(['avatar', 'talking_photo']).default('avatar'),
   HEYGEN_VOICE_ID: z.string().optional(), // HeyGen voice id (built-in or your cloned voice)
   HEYGEN_DIMENSION_W: z.coerce.number().default(720), // 9:16 short-form default
   HEYGEN_DIMENSION_H: z.coerce.number().default(1280),
@@ -87,6 +90,17 @@ const EnvSchema = z.object({
   REMOTION_RENDER_URL: z.string().optional(),
   EDIT_MUSIC_URL: z.string().optional(),
   PEXELS_API_KEY: z.string().optional(), // stock footage for B-roll
+
+  // Edit-Analysis engine (analysis-bundle.v1). `stub` = canned deterministic bundle, no
+  // external calls. `local`/`cloud` POST the video to the FastAPI analysis-service.
+  EDIT_ANALYSIS_PROVIDER: z.enum(['stub', 'local', 'cloud']).default('stub'),
+  ANALYSIS_SERVICE_URL: z.string().optional(), // FastAPI analysis-service base URL
+  ANALYSIS_MODEL: z.string().default('claude-sonnet-4-5'), // narrative-synthesis model
+
+  // Spend governor (cost controls). 0 = unlimited (opt-in caps). All also settable in Settings.
+  DAILY_SPEND_CAP: z.string().optional(),
+  GLOBAL_SPEND_CAP: z.string().optional(),
+  SPEND_KILL_SWITCH: z.string().optional(),
 
   // Encryption key for secret app_settings values (API keys entered via the UI). Any
   // string; a 32-byte AES key is derived from it. If unset, we derive from

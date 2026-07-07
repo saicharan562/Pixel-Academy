@@ -81,13 +81,16 @@ const GRAPH = 'https://graph.facebook.com/v20.0';
 async function publishInstagram(input: PublishInput, cfg: PublishConfig): Promise<PublishResult> {
   const token = need(cfg.metaAccessToken, 'Meta access token');
   const igUser = need(cfg.metaIgUserId, 'Instagram Business account id');
+  // Send the token in the Authorization header, never the query string — query strings leak
+  // into proxy/access logs. The Graph API accepts a bearer token for all of these calls.
+  const auth = { Authorization: `Bearer ${token}` };
 
   // 1) Create a REELS media container from the video URL.
   const createUrl =
     `${GRAPH}/${igUser}/media?media_type=REELS` +
     `&video_url=${encodeURIComponent(input.videoUrl)}` +
-    `&caption=${encodeURIComponent(input.caption)}&access_token=${encodeURIComponent(token)}`;
-  const createRes = await fetch(createUrl, { method: 'POST', signal: AbortSignal.timeout(TIMEOUT) });
+    `&caption=${encodeURIComponent(input.caption)}`;
+  const createRes = await fetch(createUrl, { method: 'POST', headers: auth, signal: AbortSignal.timeout(TIMEOUT) });
   const created = (await createRes.json().catch(() => ({}))) as { id?: string; error?: unknown };
   if (!createRes.ok || !created.id) {
     throw new Error(`Instagram container failed: ${createRes.status} ${JSON.stringify(created.error ?? created).slice(0, 300)}`);
@@ -96,19 +99,23 @@ async function publishInstagram(input: PublishInput, cfg: PublishConfig): Promis
 
   // 2) Poll until the container finishes processing (IG transcodes async).
   const deadline = Date.now() + 5 * 60_000;
+  let finished = false;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 5000));
-    const st = await fetch(`${GRAPH}/${containerId}?fields=status_code&access_token=${encodeURIComponent(token)}`, {
+    const st = await fetch(`${GRAPH}/${containerId}?fields=status_code`, {
+      headers: auth,
       signal: AbortSignal.timeout(20_000),
     });
     const stData = (await st.json().catch(() => ({}))) as { status_code?: string };
-    if (stData.status_code === 'FINISHED') break;
+    if (stData.status_code === 'FINISHED') { finished = true; break; }
     if (stData.status_code === 'ERROR') throw new Error('Instagram media processing failed');
   }
+  // Don't publish an unfinished container — a timeout must fail loudly, not silently post.
+  if (!finished) throw new Error('Instagram media processing timed out');
 
   // 3) Publish the container.
-  const pubUrl = `${GRAPH}/${igUser}/media_publish?creation_id=${containerId}&access_token=${encodeURIComponent(token)}`;
-  const pubRes = await fetch(pubUrl, { method: 'POST', signal: AbortSignal.timeout(TIMEOUT) });
+  const pubUrl = `${GRAPH}/${igUser}/media_publish?creation_id=${containerId}`;
+  const pubRes = await fetch(pubUrl, { method: 'POST', headers: auth, signal: AbortSignal.timeout(TIMEOUT) });
   const pub = (await pubRes.json().catch(() => ({}))) as { id?: string; error?: unknown };
   if (!pubRes.ok || !pub.id) {
     throw new Error(`Instagram publish failed: ${pubRes.status} ${JSON.stringify(pub.error ?? pub).slice(0, 300)}`);
@@ -117,7 +124,8 @@ async function publishInstagram(input: PublishInput, cfg: PublishConfig): Promis
   // Fetch the real permalink (the media id is not a usable reel URL on its own).
   let permalink: string | null = null;
   try {
-    const linkRes = await fetch(`${GRAPH}/${pub.id}?fields=permalink&access_token=${encodeURIComponent(token)}`, {
+    const linkRes = await fetch(`${GRAPH}/${pub.id}?fields=permalink`, {
+      headers: auth,
       signal: AbortSignal.timeout(20_000),
     });
     const linkData = (await linkRes.json().catch(() => ({}))) as { permalink?: string };

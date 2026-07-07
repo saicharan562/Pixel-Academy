@@ -20,6 +20,7 @@ export const SETTING_KEYS = {
   GEMINI_MODEL: 'GEMINI_MODEL',
   HEYGEN_API_KEY: 'HEYGEN_API_KEY',
   HEYGEN_AVATAR_ID: 'HEYGEN_AVATAR_ID',
+  HEYGEN_AVATAR_KIND: 'HEYGEN_AVATAR_KIND',
   HEYGEN_VOICE_ID: 'HEYGEN_VOICE_ID',
   // Publishing
   PUBLISH_PROVIDER: 'PUBLISH_PROVIDER',
@@ -34,6 +35,15 @@ export const SETTING_KEYS = {
   REMOTION_RENDER_URL: 'REMOTION_RENDER_URL',
   EDIT_MUSIC_URL: 'EDIT_MUSIC_URL',
   PEXELS_API_KEY: 'PEXELS_API_KEY',
+  // Edit-Analysis engine
+  EDIT_ANALYSIS_PROVIDER: 'EDIT_ANALYSIS_PROVIDER',
+  ANALYSIS_SERVICE_URL: 'ANALYSIS_SERVICE_URL',
+  ANALYSIS_MODEL: 'ANALYSIS_MODEL',
+  ANTHROPIC_API_KEY: 'ANTHROPIC_API_KEY',
+  // Spend controls (cost governor)
+  DAILY_SPEND_CAP: 'DAILY_SPEND_CAP',
+  GLOBAL_SPEND_CAP: 'GLOBAL_SPEND_CAP',
+  SPEND_KILL_SWITCH: 'SPEND_KILL_SWITCH',
 } as const;
 
 /** Which keys hold secrets (encrypted at rest, never returned to the client). */
@@ -45,6 +55,7 @@ export const SECRET_KEYS = new Set<string>([
   SETTING_KEYS.YOUTUBE_ACCESS_TOKEN,
   SETTING_KEYS.SHOTSTACK_API_KEY,
   SETTING_KEYS.PEXELS_API_KEY,
+  SETTING_KEYS.ANTHROPIC_API_KEY,
 ]);
 
 export interface ContentConfig {
@@ -55,6 +66,8 @@ export interface ContentConfig {
   agentPrompts: Record<ContentAgent, string>;
   heygenApiKey: string | null;
   heygenAvatarId: string | null;
+  /** How the configured avatar renders — drives the HeyGen character branch. */
+  heygenAvatarKind: 'avatar' | 'talking_photo';
   heygenVoiceId: string | null;
   dimensionW: number;
   dimensionH: number;
@@ -131,6 +144,30 @@ export async function resolveEditConfig(): Promise<EditConfig> {
   };
 }
 
+export interface SpendConfig {
+  /** Per-user credit cap per day (0 = unlimited). */
+  dailyCap: number;
+  /** Global credit cap per day across all users (0 = unlimited). */
+  globalCap: number;
+  /** When true, all paid content actions are blocked. */
+  killSwitch: boolean;
+}
+
+/** The effective spend-governor config (DB over env). Defaults are permissive (opt-in caps). */
+export async function resolveSpendConfig(): Promise<SpendConfig> {
+  const db = await loadDbSettings();
+  const num = (k: string, envVal: string | undefined) => {
+    const v = pick(db, k, envVal);
+    const n = v ? Number(v) : 0;
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  return {
+    dailyCap: num(SETTING_KEYS.DAILY_SPEND_CAP, env.DAILY_SPEND_CAP),
+    globalCap: num(SETTING_KEYS.GLOBAL_SPEND_CAP, env.GLOBAL_SPEND_CAP),
+    killSwitch: (pick(db, SETTING_KEYS.SPEND_KILL_SWITCH, env.SPEND_KILL_SWITCH) ?? 'false') === 'true',
+  };
+}
+
 /** The effective content-agent config the render worker runs with. */
 export async function resolveContentConfig(): Promise<ContentConfig> {
   const db = await loadDbSettings();
@@ -146,8 +183,32 @@ export async function resolveContentConfig(): Promise<ContentConfig> {
     geminiModel: pick(db, SETTING_KEYS.GEMINI_MODEL, env.GEMINI_MODEL) ?? 'gemini-2.5-flash',
     heygenApiKey: pick(db, SETTING_KEYS.HEYGEN_API_KEY, env.HEYGEN_API_KEY),
     heygenAvatarId: pick(db, SETTING_KEYS.HEYGEN_AVATAR_ID, env.HEYGEN_AVATAR_ID),
+    heygenAvatarKind:
+      pick(db, SETTING_KEYS.HEYGEN_AVATAR_KIND, env.HEYGEN_AVATAR_KIND) === 'talking_photo'
+        ? 'talking_photo'
+        : 'avatar',
     heygenVoiceId: pick(db, SETTING_KEYS.HEYGEN_VOICE_ID, env.HEYGEN_VOICE_ID),
     dimensionW: env.HEYGEN_DIMENSION_W,
     dimensionH: env.HEYGEN_DIMENSION_H,
+  };
+}
+
+export interface AnalysisConfig {
+  provider: 'stub' | 'local' | 'cloud';
+  serviceUrl: string | null;
+  model: string;
+  anthropicApiKey: string | null;
+}
+
+/** The effective edit-analysis config (DB over env). `stub` needs no credentials. */
+export async function resolveAnalysisConfig(): Promise<AnalysisConfig> {
+  const db = await loadDbSettings();
+  const p = pick(db, SETTING_KEYS.EDIT_ANALYSIS_PROVIDER, env.EDIT_ANALYSIS_PROVIDER);
+  const provider = p === 'local' || p === 'cloud' ? p : 'stub';
+  return {
+    provider,
+    serviceUrl: pick(db, SETTING_KEYS.ANALYSIS_SERVICE_URL, env.ANALYSIS_SERVICE_URL),
+    model: pick(db, SETTING_KEYS.ANALYSIS_MODEL, env.ANALYSIS_MODEL) ?? 'claude-sonnet-4-5',
+    anthropicApiKey: pick(db, SETTING_KEYS.ANTHROPIC_API_KEY, env.ANTHROPIC_API_KEY),
   };
 }

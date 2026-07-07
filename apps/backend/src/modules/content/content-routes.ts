@@ -89,6 +89,12 @@ contentRouter.post(
   }),
 );
 
+contentRouter.post(
+  '/posts/:postId/retry',
+  requirePermission(PERMISSIONS.CONTENT_APPROVE),
+  asyncHandler(async (req, res) => res.json(await content.retryScheduledPost(principalOf(req), req.params.postId, ipOf(req)))),
+);
+
 contentRouter.delete(
   '/:id',
   requirePermission(PERMISSIONS.CONTENT_DELETE),

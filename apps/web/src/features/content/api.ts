@@ -31,6 +31,11 @@ export interface ContentJobRow {
 
 interface Page<T> { data: T[]; nextCursor: string | null }
 
+/** Content list page also carries whole-scope status counts for the summary tiles. */
+interface ContentJobsPage extends Page<ContentJobRow> {
+  counts?: Partial<Record<ContentStatus, number>>;
+}
+
 /** Statuses that are still moving — while any job is in one of these we poll faster. */
 const LIVE_STATUSES: ContentStatus[] = ['draft', 'scripting', 'rendering', 'editing', 'publishing'];
 const PAGE_SIZE = 50;
@@ -45,7 +50,7 @@ export function useContentJobs(params: { status?: ContentStatus } = {}) {
       if (params.status) qs.set('status', params.status);
       qs.set('limit', String(PAGE_SIZE));
       if (pageParam) qs.set('cursor', pageParam);
-      return api.get<Page<ContentJobRow>>(`/content?${qs}`);
+      return api.get<ContentJobsPage>(`/content?${qs}`);
     },
     getNextPageParam: (last) => last.nextCursor,
     // Poll while anything is rendering so the board reflects pipeline progress live.

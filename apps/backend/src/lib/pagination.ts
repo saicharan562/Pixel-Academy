@@ -8,12 +8,16 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
-/** Build the Prisma cursor args for a keyset page over an `id`-ordered query. */
-export function cursorArgs(limit: number, cursor?: string) {
+/**
+ * Build the Prisma cursor args for a keyset page over an `id`-ordered query. Defaults to `asc`
+ * (chronological, since ids are uuidv7) — pass `desc` for feeds where the newest row should lead
+ * so freshly-created rows aren't stranded past the end of the list.
+ */
+export function cursorArgs(limit: number, cursor?: string, direction: 'asc' | 'desc' = 'asc') {
   return {
     take: limit + 1,
     ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-    orderBy: { id: 'asc' as const },
+    orderBy: { id: direction },
   };
 }
 

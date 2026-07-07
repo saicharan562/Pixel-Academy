@@ -68,8 +68,16 @@ export async function listContentJobs(principal: AuthPrincipal, query: ContentJo
     ...(query.status ? { status: query.status } : {}),
     ...(query.search ? { topic: { contains: query.search, mode: 'insensitive' as const } } : {}),
   };
-  const rows = await prisma.contentJob.findMany({ where, select: jobSelect, ...cursorArgs(query.limit, query.cursor) });
-  return toPage(rows, query.limit);
+  // Newest first so a just-created/just-rendered job leads the board (ids are uuidv7).
+  const [rows, grouped] = await Promise.all([
+    prisma.contentJob.findMany({ where, select: jobSelect, ...cursorArgs(query.limit, query.cursor, 'desc') }),
+    // Whole-scope counts by status (ignores the page filters) so the summary tiles are accurate
+    // regardless of how many pages the client has loaded.
+    prisma.contentJob.groupBy({ by: ['status'], where: scopeWhere(principal), _count: { _all: true } }),
+  ]);
+  const counts: Record<string, number> = {};
+  for (const g of grouped) counts[g.status] = g._count._all;
+  return { ...toPage(rows, query.limit), counts };
 }
 
 export async function getContentJob(principal: AuthPrincipal, id: string) {
@@ -120,14 +128,21 @@ export async function createContentJob(principal: AuthPrincipal, input: CreateCo
 export async function regenerateContentJob(principal: AuthPrincipal, id: string, ip: string | null) {
   const job = await loadVisible(principal, id);
   assertTransition(job.status, 'scripting'); // only rejected/failed → scripting per CONTENT_TRANSITIONS
-  // Discard the superseded render so it doesn't leak in object storage.
-  await tryDeleteObject(job.videoStorageKey);
   // Clear the prior script/render so the writer runs fresh; keep the topic/brief.
   await prisma.contentJob.update({
     where: { id },
     data: { status: 'scripting', script: null, caption: null, videoStorageKey: null, heygenVideoId: null, error: null },
   });
-  await enqueueContentRender({ contentJobId: id });
+  try {
+    await enqueueContentRender({ contentJobId: id });
+  } catch (err) {
+    await prisma.contentJob.update({ where: { id }, data: { status: 'failed', error: 'Render could not be queued' } }).catch(() => undefined);
+    logger.error({ err: (err as Error).message, id }, '[content] regenerate enqueue failed');
+    throw conflict('Could not queue the render — the job system is temporarily unavailable. Try again.');
+  }
+  // Only now that the row is re-queued is the old render truly superseded — reclaim it. Done
+  // AFTER the commit so a failed enqueue can't leave the job pointing at a deleted video.
+  await tryDeleteObject(job.videoStorageKey);
   await writeAudit({ actorId: principal.userId, action: 'content.regenerate', entityType: 'content_job', entityId: id, ip });
   return getContentJob(principal, id);
 }
@@ -166,32 +181,49 @@ export async function scheduleContentPosts(principal: AuthPrincipal, id: string,
   if (job.status !== 'approved') throw conflict(`Only an approved video can be scheduled (status: ${job.status})`);
   if (!job.videoStorageKey) throw badRequest('This video has no rendered file to post');
 
+  // Don't double-book a platform: reject any that already has a live post for this video. This
+  // is the common guard against a repeated schedule click (a DB unique would also close the
+  // concurrent-request race, but that needs a migration).
+  const clash = await prisma.scheduledPost.findMany({
+    where: { contentJobId: id, platform: { in: input.platforms }, status: { in: ['scheduled', 'publishing', 'posted'] } },
+    select: { platform: true },
+  });
+  if (clash.length > 0) {
+    throw conflict(`Already scheduled or posted on: ${[...new Set(clash.map((c) => c.platform))].join(', ')}`);
+  }
+
   const when = new Date(input.scheduledAt);
-  const created = await Promise.all(
-    input.platforms.map(async (platform) => {
-      const postId = uuidv7();
-      await prisma.scheduledPost.create({
+  const posts = input.platforms.map((platform) => ({ id: uuidv7(), platform }));
+  // Create all rows atomically FIRST, then enqueue. This way a mid-loop failure can't leave
+  // some platforms committed-and-live-scheduled while the caller sees an error and retries
+  // (which previously double-posted the already-committed ones).
+  await prisma.$transaction(
+    posts.map((p) =>
+      prisma.scheduledPost.create({
         data: {
-          id: postId,
+          id: p.id,
           contentJobId: id,
           campaignId: job.campaignId,
-          platform,
+          platform: p.platform,
           scheduledAt: when,
           status: 'scheduled',
           createdByUserId: principal.userId,
         },
-      });
-      try {
-        await enqueueScheduledPost(postId, when);
-      } catch (err) {
-        // Don't leave a 'scheduled' post with no job that will never fire — mark it failed.
-        logger.error({ err: (err as Error).message, postId }, '[publish] enqueue failed; marking post failed');
-        await prisma.scheduledPost.update({ where: { id: postId }, data: { status: 'failed', error: 'Could not queue the post' } }).catch(() => undefined);
-        throw err;
-      }
-      return postId;
-    }),
+      }),
+    ),
   );
+  for (const p of posts) {
+    try {
+      await enqueueScheduledPost(p.id, when);
+    } catch (err) {
+      // Don't leave a 'scheduled' post with no job that will never fire — mark it failed. It's
+      // recoverable via the retry endpoint; the successfully-queued siblings stay valid.
+      logger.error({ err: (err as Error).message, postId: p.id }, '[publish] enqueue failed; marking post failed');
+      await prisma.scheduledPost.update({ where: { id: p.id }, data: { status: 'failed', error: 'Could not queue the post' } }).catch(() => undefined);
+      throw conflict('Could not queue one or more posts — retry the failed post from the campaign.');
+    }
+  }
+  const created = posts;
 
   // Reflect scheduling on the parent campaign.
   if (job.campaignId) {
@@ -215,6 +247,29 @@ export async function cancelScheduledPost(principal: AuthPrincipal, postId: stri
   if (post.status !== 'scheduled') throw conflict(`Can only cancel a pending post (status: ${post.status})`);
   await prisma.scheduledPost.update({ where: { id: postId }, data: { status: 'canceled' } });
   await writeAudit({ actorId: principal.userId, action: 'content.post.cancel', entityType: 'scheduled_post', entityId: postId, ip });
+}
+
+/**
+ * Re-queue a failed post to publish now. The only operator recovery path for a post the worker
+ * failed (the worker deliberately does not auto-retry a publish, to avoid a double post). Only a
+ * `failed` post is eligible; it goes back to `scheduled` and fires immediately.
+ */
+export async function retryScheduledPost(principal: AuthPrincipal, postId: string, ip: string | null) {
+  const post = await prisma.scheduledPost.findUnique({ where: { id: postId } });
+  if (!post) throw notFound();
+  await loadVisible(principal, post.contentJobId); // scope check via the video
+  if (post.status !== 'failed') throw conflict(`Can only retry a failed post (status: ${post.status})`);
+  const when = new Date();
+  await prisma.scheduledPost.update({ where: { id: postId }, data: { status: 'scheduled', scheduledAt: when, error: null } });
+  try {
+    await enqueueScheduledPost(postId, when);
+  } catch (err) {
+    logger.error({ err: (err as Error).message, postId }, '[publish] retry enqueue failed');
+    await prisma.scheduledPost.update({ where: { id: postId }, data: { status: 'failed', error: 'Could not queue the retry' } }).catch(() => undefined);
+    throw conflict('Could not queue the retry — the job system is temporarily unavailable. Try again.');
+  }
+  await writeAudit({ actorId: principal.userId, action: 'content.post.retry', entityType: 'scheduled_post', entityId: postId, ip });
+  return { retried: true, postId };
 }
 
 export async function softDeleteContentJob(principal: AuthPrincipal, id: string, ip: string | null) {

@@ -62,21 +62,24 @@ export function startCampaignScriptsWorker() {
         scriptCfg,
       );
 
-      // Replace any prior candidates (regeneration) then insert the fresh batch.
-      await prisma.scriptCandidate.deleteMany({ where: { campaignId } });
-      await prisma.scriptCandidate.createMany({
-        data: batch.map((b, i) => ({
-          id: uuidv7(),
-          campaignId,
-          idx: i + 1,
-          script: b.script,
-          caption: b.caption || null,
-          model: b.model, // 'stub' or the Gemini model id — surfaced in the UI
-          qaScore: scores[i]?.score ?? null,
-          qaNotes: scores[i]?.notes ?? null,
-          status: 'proposed',
-        })),
-      });
+      // Replace any prior candidates (regeneration) then insert the fresh batch — atomically,
+      // so a crash between the two can't leave the campaign with zero candidates.
+      await prisma.$transaction([
+        prisma.scriptCandidate.deleteMany({ where: { campaignId } }),
+        prisma.scriptCandidate.createMany({
+          data: batch.map((b, i) => ({
+            id: uuidv7(),
+            campaignId,
+            idx: i + 1,
+            script: b.script,
+            caption: b.caption || null,
+            model: b.model, // 'stub' or the Gemini model id — surfaced in the UI
+            qaScore: scores[i]?.score ?? null,
+            qaNotes: scores[i]?.notes ?? null,
+            status: 'proposed',
+          })),
+        }),
+      ]);
 
       await setStatus(campaignId, { status: 'scripts_ready', error: null });
       logger.info({ campaignId, count: batch.length }, '[content] campaign scripts ready');
