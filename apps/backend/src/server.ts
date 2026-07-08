@@ -6,6 +6,7 @@ import { initRealtime } from './realtime/io.js';
 import { startEmailWorker } from './jobs/email-worker.js';
 import { startContentRenderWorker } from './jobs/content-render-worker.js';
 import { startCampaignScriptsWorker } from './jobs/campaign-scripts-worker.js';
+import { startCourseOutlineWorker } from './jobs/course-outline-worker.js';
 import { startScheduledPostWorker } from './jobs/scheduled-post-worker.js';
 import { prisma } from './lib/prisma.js';
 import { connection } from './jobs/queues.js';
@@ -20,6 +21,7 @@ async function main() {
   const emailWorker = startEmailWorker();
   const contentWorker = startContentRenderWorker();
   const campaignWorker = startCampaignScriptsWorker();
+  const courseOutlineWorker = startCourseOutlineWorker();
   const scheduledPostWorker = startScheduledPostWorker();
 
   httpServer.listen(env.PORT, () => {
@@ -32,6 +34,7 @@ async function main() {
     await emailWorker.close();
     await contentWorker.close();
     await campaignWorker.close();
+    await courseOutlineWorker.close();
     await scheduledPostWorker.close();
     await connection.quit();
     await prisma.$disconnect();

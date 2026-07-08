@@ -414,3 +414,132 @@ export async function deriveBriefFromPage(
   const firstSentence = pageText.split(/[.!?]/)[0]?.trim().slice(0, 200) || 'Our offer';
   return { topic: firstSentence, cta: 'Learn more' };
 }
+
+// ───────────────────────── Course curriculum (§ Course Creation) ─────────────────────────
+/**
+ * A structured course outline: ordered modules, each with ordered lessons. This is the ONLY
+ * shape the course-outline worker persists; every lesson becomes a ContentJob render. Same
+ * provider-agnostic seam as the script writer — with no key the deterministic stub yields a
+ * sensible, testable outline so the whole course pipeline runs dry.
+ */
+export interface CurriculumLesson {
+  title: string;
+  objective: string;
+}
+export interface CurriculumModule {
+  title: string;
+  summary: string;
+  lessons: CurriculumLesson[];
+}
+
+export interface CurriculumRequest {
+  topic: string;
+  agent: ContentAgent;
+  /** Effective system prompt for the agent (Settings override or built-in default). */
+  system?: string;
+  /** Free-form guidance: audience, tone, key points, or a pasted outline to structure. */
+  brief?: string;
+  /** Desired number of modules (the generator may adjust slightly for a coherent arc). */
+  moduleCount?: number;
+  /** Desired lessons per module. */
+  lessonsPerModule?: number;
+}
+
+const DEFAULT_MODULE_COUNT = 3;
+const DEFAULT_LESSONS_PER_MODULE = 3;
+
+function clampCount(v: number | undefined, dflt: number, max: number): number {
+  const n = Math.round(v ?? dflt);
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, max) : dflt;
+}
+
+/**
+ * Deterministic, agent-agnostic fallback outline — used when Stub is selected or no key is set.
+ * Produces exactly `moduleCount` modules × `lessonsPerModule` lessons, each with a concrete,
+ * teachable objective, so the pipeline (outline → per-lesson render → assemble) runs with no key.
+ */
+function stubCurriculum(req: CurriculumRequest): CurriculumModule[] {
+  const t = req.topic.trim() || 'your topic';
+  const modules = clampCount(req.moduleCount, DEFAULT_MODULE_COUNT, 8);
+  const perModule = clampCount(req.lessonsPerModule, DEFAULT_LESSONS_PER_MODULE, 8);
+
+  const arcs = [
+    { title: `Getting started with ${t}`, summary: `Orient the learner and set up the fundamentals of ${t}.`,
+      lessons: [`What ${t} is and why it matters`, `The core vocabulary of ${t}`, `Your very first step with ${t}`, `Setting up for ${t}`] },
+    { title: `Core concepts of ${t}`, summary: `The key ideas that make ${t} work.`,
+      lessons: [`The main pillars of ${t}`, `How ${t} actually works`, `A worked example of ${t}`, `The metrics that matter in ${t}`] },
+    { title: `Applying ${t}`, summary: `Turn the concepts into a repeatable, real-world workflow.`,
+      lessons: [`A repeatable ${t} workflow`, `Common ${t} mistakes to avoid`, `A real-world ${t} case study`, `Your ${t} action plan`] },
+    { title: `Going further with ${t}`, summary: `Advanced moves and where to go next with ${t}.`,
+      lessons: [`Advanced ${t} techniques`, `Scaling your ${t} results`, `Troubleshooting ${t}`, `Your next 30 days of ${t}`] },
+  ];
+
+  return Array.from({ length: modules }, (_, m) => {
+    const arc = arcs[m % arcs.length];
+    return {
+      title: modules > arcs.length ? `${arc.title} (part ${Math.floor(m / arcs.length) + 1})` : arc.title,
+      summary: arc.summary,
+      lessons: Array.from({ length: perModule }, (_, l) => {
+        const title = arc.lessons[l] ?? `${t}: module ${m + 1}, lesson ${l + 1}`;
+        return { title, objective: `By the end, the learner can ${title.charAt(0).toLowerCase()}${title.slice(1)} — explained with a concrete example.` };
+      }),
+    };
+  });
+}
+
+/** Parse a modules→lessons array out of a (possibly fenced/chatty) model response. */
+function parseCurriculum(text: string): CurriculumModule[] {
+  const match = text.match(/\[[\s\S]*\]/);
+  if (!match) return [];
+  let arr: unknown;
+  try { arr = JSON.parse(match[0]); } catch { return []; }
+  if (!Array.isArray(arr)) return [];
+  const modules: CurriculumModule[] = [];
+  for (const mod of arr as Record<string, unknown>[]) {
+    const title = typeof mod?.title === 'string' ? mod.title.trim() : '';
+    if (!title) continue;
+    const rawLessons = Array.isArray(mod?.lessons) ? (mod.lessons as Record<string, unknown>[]) : [];
+    const lessons = rawLessons
+      .map((l) => ({
+        title: typeof l?.title === 'string' ? l.title.trim() : '',
+        objective: typeof l?.objective === 'string' ? l.objective.trim() : '',
+      }))
+      .filter((l) => l.title);
+    if (lessons.length === 0) continue; // a module with no lessons is unusable
+    modules.push({ title, summary: typeof mod?.summary === 'string' ? mod.summary.trim() : '', lessons });
+  }
+  return modules;
+}
+
+/**
+ * Generate a structured course outline. With Gemini selected, a failure or unusable response
+ * PROPAGATES (the course fails with a clear reason) — templates appear only when Stub is
+ * selected or no key is set, exactly like generateScriptBatch. Lessons target 90–180s of speech
+ * (better completion + cheaper retries); the render layer stitches multi-scene up to the plan cap.
+ */
+export async function generateCurriculum(req: CurriculumRequest, cfg: ScriptConfig): Promise<CurriculumModule[]> {
+  if (cfg.provider !== 'gemini' || !cfg.apiKey) {
+    logger.info('[course] curriculum generator running in stub mode (set LLM_PROVIDER=gemini + GEMINI_API_KEY in Settings)');
+    return stubCurriculum(req);
+  }
+  const modules = clampCount(req.moduleCount, DEFAULT_MODULE_COUNT, 8);
+  const perModule = clampCount(req.lessonsPerModule, DEFAULT_LESSONS_PER_MODULE, 8);
+  const prompt = [
+    req.system?.trim() || DEFAULT_AGENT_SYSTEM[req.agent],
+    '',
+    'You are designing a STRUCTURED VIDEO COURSE — an ordered curriculum, not social clips. Every lesson ships in sequence (no picking winners).',
+    `COURSE TOPIC: ${req.topic}`,
+    req.brief ? `GUIDANCE (audience, tone, key points, or a rough outline to structure): ${req.brief}` : '',
+    '',
+    `Produce about ${modules} modules, each with about ${perModule} lessons, in a logical teaching arc (fundamentals → core → application).`,
+    'Each lesson must be scoped to 90–180 seconds of spoken content — ONE crisp idea per lesson, teachable on its own.',
+    'Each lesson needs a concrete, outcome-based objective ("By the end, the learner can …") — never vague ("understand X").',
+    'Do NOT write the scripts here — titles + objectives only.',
+    'Return a STRICT JSON array of modules and nothing else:',
+    '[{"title":"<module title>","summary":"<one-line module summary>","lessons":[{"title":"<lesson title>","objective":"<one-sentence outcome>"}, ...]}, ...]',
+  ].filter(Boolean).join('\n');
+  const text = await geminiGenerate(prompt, cfg, 4000);
+  const parsed = parseCurriculum(text);
+  if (parsed.length === 0) throw new Error('Gemini returned no usable curriculum');
+  return parsed;
+}

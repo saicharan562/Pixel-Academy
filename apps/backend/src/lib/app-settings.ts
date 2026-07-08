@@ -22,6 +22,7 @@ export const SETTING_KEYS = {
   HEYGEN_AVATAR_ID: 'HEYGEN_AVATAR_ID',
   HEYGEN_AVATAR_KIND: 'HEYGEN_AVATAR_KIND',
   HEYGEN_VOICE_ID: 'HEYGEN_VOICE_ID',
+  HEYGEN_MAX_LESSON_SECONDS: 'HEYGEN_MAX_LESSON_SECONDS',
   // Publishing
   PUBLISH_PROVIDER: 'PUBLISH_PROVIDER',
   AYRSHARE_API_KEY: 'AYRSHARE_API_KEY',
@@ -74,6 +75,8 @@ export interface ContentConfig {
   heygenVoiceId: string | null;
   dimensionW: number;
   dimensionH: number;
+  /** Hard per-lesson speech ceiling (seconds) for the plan — see § Course Creation. */
+  maxLessonSeconds: number;
 }
 
 /** Read all DB settings into a decrypted key→value map. */
@@ -197,6 +200,11 @@ export async function resolveContentConfig(): Promise<ContentConfig> {
     heygenVoiceId: pick(db, SETTING_KEYS.HEYGEN_VOICE_ID, env.HEYGEN_VOICE_ID),
     dimensionW: env.HEYGEN_DIMENSION_W,
     dimensionH: env.HEYGEN_DIMENSION_H,
+    maxLessonSeconds: (() => {
+      const v = pick(db, SETTING_KEYS.HEYGEN_MAX_LESSON_SECONDS, String(env.HEYGEN_MAX_LESSON_SECONDS));
+      const n = v ? Number(v) : env.HEYGEN_MAX_LESSON_SECONDS;
+      return Number.isFinite(n) && n > 0 ? n : env.HEYGEN_MAX_LESSON_SECONDS;
+    })(),
   };
 }
 

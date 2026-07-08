@@ -74,6 +74,10 @@ const EnvSchema = z.object({
   HEYGEN_VOICE_ID: z.string().optional(), // HeyGen voice id (built-in or your cloned voice)
   HEYGEN_DIMENSION_W: z.coerce.number().default(720), // 9:16 short-form default
   HEYGEN_DIMENSION_H: z.coerce.number().default(1280),
+  // Per-video speech ceiling for the plan (Team/Business ≈ 30 min). The course curriculum
+  // generator targets 90–180s lessons regardless (§ Course Creation, decision 2); this is the
+  // hard cap a multi-scene lesson may not exceed.
+  HEYGEN_MAX_LESSON_SECONDS: z.coerce.number().default(1800),
 
   // Publishing (§ Content Phase C). Provider chosen in Settings (DB overrides env). With
   // `stub` (default) posting is logged only, so the schedule flow is testable with no keys.

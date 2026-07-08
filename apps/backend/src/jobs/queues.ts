@@ -45,6 +45,7 @@ export const QUEUE_NAMES = {
   LEAVE_ROLLOVER: 'leave-balance-rollover',
   CONTENT_RENDER: 'content-render',
   CAMPAIGN_SCRIPTS: 'campaign-scripts',
+  COURSE_OUTLINE: 'course-outline',
   SCHEDULED_POST: 'scheduled-post',
 } as const;
 
@@ -112,6 +113,29 @@ export interface CampaignScriptsJob {
 
 export async function enqueueCampaignScripts(job: CampaignScriptsJob) {
   await campaignScriptsQueue.add('scripts', job);
+}
+
+/**
+ * Course-outline queue — turns a course brief (topic/outline/landing URL) into modules + lessons
+ * (§ Course Creation). Text-only like campaign-scripts, so it's cheap/fast relative to renders.
+ * The job carries only the Course id; the worker loads the row and walks it to `outline_ready`.
+ */
+export const courseOutlineQueue = new Queue(QUEUE_NAMES.COURSE_OUTLINE, {
+  connection: bullConnection,
+  defaultJobOptions: {
+    attempts: 3,
+    backoff: { type: 'exponential' as const, delay: 5000 },
+    removeOnComplete: { age: 24 * 3600, count: 500 },
+    removeOnFail: false,
+  },
+});
+
+export interface CourseOutlineJob {
+  courseId: string;
+}
+
+export async function enqueueCourseOutline(job: CourseOutlineJob) {
+  await courseOutlineQueue.add('outline', job);
 }
 
 /**
