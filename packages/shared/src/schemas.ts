@@ -6,7 +6,7 @@ import {
   TICKET_EVENT_TYPE, KB_STATUS, KB_AUDIENCE, RECURRENCE_FREQ,
   CONTENT_STATUS, CONTENT_PLATFORM, CONTENT_AGENT, CAMPAIGN_STATUS, CAMPAIGN_DEFAULT_SCRIPT_COUNT,
   PUBLISH_PROVIDER, EDIT_PROVIDER, EDIT_FEATURE, EDIT_ANALYSIS_PROVIDER, ANALYSIS_STATUS, ANALYSIS_GATE,
-  AVATAR_CREATE_METHOD,
+  AVATAR_CREATE_METHOD, COURSE_STATUS,
   type ContentAgent, type EditFeature, type EditProvider, type EditAnalysisProvider,
 } from './enums.js';
 
@@ -449,6 +449,8 @@ export const CreateCampaignSchema = z
     // yet, no spend) so a brief can be parked and generated later.
     folderId: z.string().uuid().optional(),
     draft: z.boolean().optional(),
+    // Brand Kit: apply a saved brand (logo/colors/voice + default CTA/tone/audience) to this campaign.
+    brandId: z.string().uuid().optional(),
   })
   .strict()
   .refine((v) => Boolean(v.topic?.length) || Boolean(v.landingUrl?.length), {
@@ -510,6 +512,78 @@ export const EditScriptSchema = z
   .refine((v) => v.script !== undefined || v.caption !== undefined, { message: 'Nothing to update' });
 export type EditScriptInput = z.infer<typeof EditScriptSchema>;
 
+// ───────────────────────── Course Creation ─────────────────────────
+/**
+ * Create a course. Brief it with a topic, a pasted outline, OR a landing-page URL — at least one
+ * is required. The generator turns it into ordered modules → lessons (§ Course Creation). Mirrors
+ * CreateCampaignSchema (avatar-first, brand kit, folder, draft), minus platforms — courses render
+ * every lesson into an in-app player and never auto-post to social.
+ */
+export const CreateCourseSchema = z
+  .object({
+    agent: z.enum(CONTENT_AGENT).default('social_reel'),
+    topic: z.string().trim().max(500).optional(),
+    landingUrl: z.string().trim().url().max(2000).optional(),
+    // A pasted course outline the generator structures into modules/lessons.
+    outline: z.string().trim().max(10000).optional(),
+    // Structured brief questions (folded into the generator guidance, same as campaigns).
+    audience: z.string().trim().max(300).optional(),
+    tone: z.string().trim().max(200).optional(),
+    goal: z.string().trim().max(300).optional(),
+    keyPoints: z.string().trim().max(1500).optional(),
+    brief: z.string().trim().max(2000).optional(),
+    // Avatar-first: pin the HeyGen avatar/voice for every lesson. Blank → account default.
+    avatarId: z.string().trim().min(1).max(200).optional(),
+    voiceId: z.string().trim().min(1).max(200).optional(),
+    // Organization + brand, same as campaigns. `draft` parks the brief (no outline, no spend).
+    folderId: z.string().uuid().optional(),
+    brandId: z.string().uuid().optional(),
+    draft: z.boolean().optional(),
+  })
+  .strict()
+  .refine((v) => Boolean(v.topic?.length) || Boolean(v.landingUrl?.length) || Boolean(v.outline?.length), {
+    message: 'Provide a topic, an outline, or a landing-page URL',
+    path: ['topic'],
+  });
+export type CreateCourseInput = z.infer<typeof CreateCourseSchema>;
+
+export const CourseListQuerySchema = PaginationSchema.extend({
+  status: z.enum(COURSE_STATUS).optional(),
+  folderId: z.string().uuid().optional(),
+  search: z.string().trim().min(1).optional(),
+});
+export type CourseListQuery = z.infer<typeof CourseListQuerySchema>;
+
+/**
+ * Edit/reorder the generated outline before approval. The full desired outline is sent back as an
+ * ordered array of modules, each with an ordered array of lessons — array order IS the new `idx`,
+ * so reordering is just reordering the arrays. An item with an `id` updates the existing row; one
+ * without is treated as new. Applied by the course service (PR #3) while status is outline_ready.
+ */
+export const EditOutlineSchema = z
+  .object({
+    modules: z
+      .array(
+        z.object({
+          id: z.string().uuid().optional(),
+          title: z.string().trim().min(1).max(200),
+          summary: z.string().trim().max(1000).optional(),
+          lessons: z
+            .array(
+              z.object({
+                id: z.string().uuid().optional(),
+                title: z.string().trim().min(1).max(200),
+                objective: z.string().trim().max(1000).optional(),
+              }),
+            )
+            .min(1, 'Each module needs at least one lesson'),
+        }),
+      )
+      .min(1, 'A course needs at least one module'),
+  })
+  .strict();
+export type EditOutlineInput = z.infer<typeof EditOutlineSchema>;
+
 // ───────────────────────── App settings (content-agent config) ─────────────────────────
 /**
  * Update the content-agent runtime config from the UI. Only provided fields change.
@@ -541,6 +615,9 @@ export const ContentSettingsSchema = z
     remotionRenderUrl: z.string().trim().max(500).optional(),
     editMusicUrl: z.string().trim().max(500).optional(),
     pexelsApiKey: z.string().max(400).optional(),
+    // Captions.ai (Mirage) — edit engine (captions) + talking-photo generator
+    captionsApiKey: z.string().max(400).optional(),
+    captionsTemplateId: z.string().trim().max(100).optional(),
     // Edit-Analysis engine
     analysisProvider: z.enum(EDIT_ANALYSIS_PROVIDER).optional(),
     analysisServiceUrl: z.string().trim().max(500).optional(),
@@ -589,6 +666,94 @@ export const CreateVoiceSchema = z.object({
 });
 export type CreateVoiceInput = z.infer<typeof CreateVoiceSchema>;
 
+// ---- Brand Kit ----
+const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+const brandKitFields = {
+  name: z.string().trim().min(1).max(100),
+  primaryColor: z.string().trim().regex(HEX_COLOR, 'Use a hex colour like #2563EB').optional().or(z.literal('')),
+  accentColor: z.string().trim().regex(HEX_COLOR, 'Use a hex colour like #2563EB').optional().or(z.literal('')),
+  logoStorageKey: z.string().trim().max(300).optional().or(z.literal('')),
+  defaultCta: z.string().trim().max(300).optional().or(z.literal('')),
+  defaultTone: z.string().trim().max(300).optional().or(z.literal('')),
+  defaultAudience: z.string().trim().max(300).optional().or(z.literal('')),
+  voiceDescription: z.string().trim().max(1500).optional().or(z.literal('')),
+};
+export const CreateBrandKitSchema = z.object(brandKitFields).strict();
+export type CreateBrandKitInput = z.infer<typeof CreateBrandKitSchema>;
+/** Partial update — every field optional. */
+export const UpdateBrandKitSchema = z.object({
+  name: brandKitFields.name.optional(),
+  primaryColor: brandKitFields.primaryColor,
+  accentColor: brandKitFields.accentColor,
+  logoStorageKey: brandKitFields.logoStorageKey,
+  defaultCta: brandKitFields.defaultCta,
+  defaultTone: brandKitFields.defaultTone,
+  defaultAudience: brandKitFields.defaultAudience,
+  voiceDescription: brandKitFields.voiceDescription,
+}).strict();
+export type UpdateBrandKitInput = z.infer<typeof UpdateBrandKitSchema>;
+
+/** Presigned upload for a brand logo (image). */
+export const LogoUploadUrlSchema = z.object({
+  contentType: z.string().regex(/^image\/(jpeg|png|webp|svg\+xml)$/, 'Logo must be a PNG, JPEG, WebP, or SVG'),
+});
+export type LogoUploadUrlInput = z.infer<typeof LogoUploadUrlSchema>;
+
+// ---- Media library ----
+export const MEDIA_KIND = ['image', 'video', 'audio'] as const;
+export type MediaKind = (typeof MEDIA_KIND)[number];
+
+/** Presigned upload for a media asset (image / video / audio). */
+export const MediaUploadUrlSchema = z.object({
+  contentType: z
+    .string()
+    .regex(
+      /^(image\/(jpeg|png|webp|gif)|video\/(mp4|quicktime|webm)|audio\/(mpeg|mp3|wav|x-wav|webm|mp4|m4a|x-m4a))$/,
+      'Unsupported media type',
+    ),
+});
+export type MediaUploadUrlInput = z.infer<typeof MediaUploadUrlSchema>;
+
+/** Register an uploaded media asset in the library. */
+export const CreateMediaSchema = z.object({
+  storageKey: z.string().min(1),
+  name: z.string().trim().min(1).max(150),
+  kind: z.enum(MEDIA_KIND),
+  mimeType: z.string().trim().min(1).max(120),
+  sizeBytes: z.number().int().min(0).max(1024 * 1024 * 1024), // 1 GB ceiling
+});
+export type CreateMediaInput = z.infer<typeof CreateMediaSchema>;
+
+export const MediaListQuerySchema = PaginationSchema.extend({
+  kind: z.enum(MEDIA_KIND).optional(),
+});
+export type MediaListQuery = z.infer<typeof MediaListQuerySchema>;
+
+/**
+ * Generate a talking-photo video via Captions.ai (Mirage): a portrait image + an audio clip,
+ * both existing media-library assets → a new video asset. Mirage needs image+audio (no TTS).
+ */
+export const CreateTalkingPhotoSchema = z.object({
+  imageMediaId: z.string().uuid(),
+  audioMediaId: z.string().uuid(),
+  name: z.string().trim().min(1).max(150),
+});
+export type CreateTalkingPhotoInput = z.infer<typeof CreateTalkingPhotoSchema>;
+
+// ---- Video translation ----
+/** Supported target languages for HeyGen video translation (a curated, common subset). */
+export const TRANSLATE_LANGUAGE = [
+  'Spanish', 'Hindi', 'French', 'German', 'Portuguese', 'Arabic', 'Japanese',
+  'Korean', 'Mandarin', 'Italian', 'Russian', 'Indonesian', 'Tamil', 'Telugu',
+] as const;
+export type TranslateLanguage = (typeof TRANSLATE_LANGUAGE)[number];
+
+/** Translate an approved/rendered content video into another language (dubbed). */
+export const TranslateVideoSchema = z.object({
+  language: z.enum(TRANSLATE_LANGUAGE),
+});
+export type TranslateVideoInput = z.infer<typeof TranslateVideoSchema>;
+
 /** One agent's effective prompt for the Settings editor. */
 export interface AgentPromptView {
   agent: ContentAgent;
@@ -634,6 +799,8 @@ export interface ContentSettingsView {
   editMusicUrl: string;
   shotstackApiKey: SecretSettingView;
   pexelsApiKey: SecretSettingView;
+  captionsApiKey: SecretSettingView;
+  captionsTemplateId: string;
   /** True once the selected editor has the credentials it needs (or stub). */
   editReady: boolean;
   // Edit-Analysis engine

@@ -801,6 +801,12 @@ model ContentJob {
   // Unique so a script candidate can spawn at most one video — blocks a double-approve race
   // (NULLs are distinct in Postgres, so standalone jobs are unaffected).
   scriptCandidateId String?  @unique @map("script_candidate_id") @db.Uuid
+  // Course linkage (§ Course Creation). A lesson video carries its course + lesson; the unique
+  // courseLessonId blocks a double-render race exactly like scriptCandidateId. Standalone and
+  // campaign jobs leave these null (NULLs stay distinct in Postgres). Bare ids, no FK — same
+  // self-contained pattern as campaignId above.
+  courseId          String?  @map("course_id") @db.Uuid
+  courseLessonId    String?  @unique @map("course_lesson_id") @db.Uuid
   createdByUserId  String    @map("created_by_user_id") @db.Uuid
   reviewedByUserId String?   @map("reviewed_by_user_id") @db.Uuid
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
@@ -810,6 +816,7 @@ model ContentJob {
   @@index([status], name: "idx_contentjob_status")
   @@index([createdByUserId], name: "idx_contentjob_creator")
   @@index([campaignId], name: "idx_contentjob_campaign")
+  @@index([courseId], name: "idx_contentjob_course")
   @@map("content_jobs")
 }
 
@@ -827,6 +834,7 @@ model ContentCampaign {
   avatarId        String?   @map("avatar_id") // HeyGen avatar for this campaign's videos (blank → account default)
   voiceId         String?   @map("voice_id")
   folderId        String?   @map("folder_id") @db.Uuid // optional organizing folder
+  brandId         String?   @map("brand_id") @db.Uuid // optional brand kit applied to this campaign
   platforms       String[] // default post targets: instagram | youtube
   scriptCount     Int       @default(10) @map("script_count")
   status          String    @default("scripting") // CAMPAIGN_STATUS
@@ -841,7 +849,46 @@ model ContentCampaign {
   @@index([status], name: "idx_campaign_status")
   @@index([createdByUserId], name: "idx_campaign_creator")
   @@index([folderId], name: "idx_campaign_folder")
+  @@index([brandId], name: "idx_campaign_brand")
   @@map("content_campaigns")
+}
+
+/// Brand Kit — reusable brand defaults (logo, colors, voice, default CTA/tone/audience) applied
+/// across campaigns so every video is on-brand and briefs come pre-filled. Scoped per creator.
+model ContentBrandKit {
+  id               String    @id @db.Uuid
+  name             String
+  primaryColor     String?   @map("primary_color") // hex, e.g. #2563EB
+  accentColor      String?   @map("accent_color")
+  logoStorageKey   String?   @map("logo_storage_key") // object-storage key for the brand logo
+  defaultCta       String?   @map("default_cta")
+  defaultTone      String?   @map("default_tone")
+  defaultAudience  String?   @map("default_audience")
+  voiceDescription String?   @map("voice_description") // brand voice guidance handed to the writer
+  createdByUserId  String    @map("created_by_user_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz
+
+  @@index([createdByUserId], name: "idx_brandkit_creator")
+  @@map("content_brand_kits")
+}
+
+/// Media library — uploaded reusable assets (logos, B-roll, images, audio) the edit stage can
+/// composite into renders. Scoped per creator; soft-deleted so a referenced asset can be traced.
+model ContentMedia {
+  id              String    @id @db.Uuid
+  name            String
+  kind            String // image | video | audio (MEDIA_KIND)
+  storageKey      String    @map("storage_key")
+  mimeType        String    @map("mime_type")
+  sizeBytes       Int       @map("size_bytes")
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz
+
+  @@index([createdByUserId], name: "idx_media_creator")
+  @@map("content_media")
 }
 
 /// A folder for organizing campaigns (§ Content). Scoped per creator like campaigns.
@@ -855,6 +902,83 @@ model ContentFolder {
 
   @@index([createdByUserId], name: "idx_folder_creator")
   @@map("content_folders")
+}
+
+/// Course (§ Course Creation) — a topic/outline/landing URL turned into a structured, ordered
+/// multi-lesson video course. A NEW sibling to ContentCampaign (NOT an overload): campaign
+/// children are unordered/competitive (pick winners); course lessons are ordered/all-kept
+/// (every lesson ships in sequence). Each lesson renders through the existing ContentJob
+/// pipeline. Courses stay 100% in-app (no social publishing). Runs on the `course-outline`
+/// BullMQ queue. Scoped per creator; soft-deleted like campaigns.
+model Course {
+  id              String    @id @db.Uuid
+  source          String // 'topic' | 'outline' | 'landing' (COURSE_SOURCE)
+  agentType       String    @default("social_reel") @map("agent_type") // CONTENT_AGENT
+  topic           String?
+  landingUrl      String?   @map("landing_url")
+  brief           String? // structured/free-form guidance (incl. a pasted outline) for the generator
+  avatarId        String?   @map("avatar_id") // HeyGen avatar for every lesson (blank → account default)
+  voiceId         String?   @map("voice_id")
+  brandId         String?   @map("brand_id") @db.Uuid // optional brand kit applied to the course
+  folderId        String?   @map("folder_id") @db.Uuid // optional organizing folder
+  status          String    @default("draft") // COURSE_STATUS
+  error           String?
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz
+
+  modules CourseModule[]
+  lessons CourseLesson[]
+
+  @@index([status], name: "idx_course_status")
+  @@index([createdByUserId], name: "idx_course_creator")
+  @@index([folderId], name: "idx_course_folder")
+  @@index([brandId], name: "idx_course_brand")
+  @@map("courses")
+}
+
+/// A module groups ordered lessons within a course. `idx` is the 1-based position; ordering is
+/// array-order driven (no unique on (courseId, idx) so a reorder can swap positions freely).
+model CourseModule {
+  id        String   @id @db.Uuid
+  courseId  String   @map("course_id") @db.Uuid
+  idx       Int // 1-based position within the course
+  title     String
+  summary   String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  course  Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lessons CourseLesson[]
+
+  @@index([courseId], name: "idx_coursemodule_course")
+  @@map("course_modules")
+}
+
+/// One ordered lesson. Every lesson ships (all-kept), unlike a campaign's competitive candidates.
+/// Approving the outline spawns exactly one ContentJob per lesson (courseLessonId is unique on
+/// ContentJob → blocks a double-render race). LESSON_STATUS: outlined → scripted → rendering →
+/// ready | failed, driven by the render worker.
+model CourseLesson {
+  id        String   @id @db.Uuid
+  courseId  String   @map("course_id") @db.Uuid
+  moduleId  String   @map("module_id") @db.Uuid
+  idx       Int // 1-based position within the module
+  title     String
+  objective String?
+  script    String? // generated lesson script (may be multi-scene; see submitAvatarVideo)
+  status    String   @default("outlined") // LESSON_STATUS
+  qaScore   Int?     @map("qa_score") // 0-100 LLM-as-judge quality score (null if not scored)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  course Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  module CourseModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@index([courseId], name: "idx_courselesson_course")
+  @@index([moduleId], name: "idx_courselesson_module")
+  @@map("course_lessons")
 }
 
 /// One of the N script variations proposed for a campaign. Approving a candidate spawns a

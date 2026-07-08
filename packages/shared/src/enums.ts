@@ -94,6 +94,7 @@ export const CONTENT_ACTION_COST = {
   render: 1,
   edit: 1,
   publish: 1,
+  translate: 1,
 } as const;
 export type ContentActionCost = typeof CONTENT_ACTION_COST;
 
@@ -164,7 +165,7 @@ export type PublishProvider = (typeof PUBLISH_PROVIDER)[number];
  * is safe by default. `cloud` = a JSON video API (Shotstack). `remotion` = a self-hosted
  * Remotion render service.
  */
-export const EDIT_PROVIDER = ['stub', 'cloud', 'remotion'] as const;
+export const EDIT_PROVIDER = ['stub', 'cloud', 'remotion', 'captions_ai'] as const;
 export type EditProvider = (typeof EDIT_PROVIDER)[number];
 
 /** Which edits to apply, toggled in Settings. */
@@ -174,7 +175,7 @@ export const EDIT_FEATURE_META: Record<EditFeature, { label: string; description
   captions: { label: 'Auto-captions', description: 'Animated word-by-word subtitles.' },
   hook: { label: 'Hook overlay', description: 'Big title card from the script hook in the first seconds.' },
   music: { label: 'Background music', description: 'A music bed under the video.' },
-  broll: { label: 'B-roll cutaways', description: 'AI-picked stock footage over parts (most experimental).' },
+  broll: { label: 'B-roll cutaways', description: 'Stock footage auto-matched to your script, cut over the talking head (needs a Pexels key).' },
 };
 
 /**
@@ -217,6 +218,45 @@ export type AnalysisStatus = (typeof ANALYSIS_STATUS)[number];
  */
 export const ANALYSIS_GATE = ['PASS', 'REVISE', 'REJECT'] as const;
 export type AnalysisGate = (typeof ANALYSIS_GATE)[number];
+
+// ───────────────────────── Course Creation (topic/outline/landing → ordered lessons) ─────────────────────────
+/** How a course was briefed: a topic, a pasted outline, or a landing-page URL. */
+export const COURSE_SOURCE = ['topic', 'outline', 'landing'] as const;
+export type CourseSource = (typeof COURSE_SOURCE)[number];
+
+/**
+ * Course lifecycle:
+ *   draft         → brief parked, no outline generated yet (no spend)
+ *   outlining     → the generator is writing modules + lessons (+ fetching the landing page)
+ *   outline_ready → outline written, awaiting the human to edit/reorder/approve
+ *   producing     → approved; one ContentJob per lesson is rendering through the pipeline
+ *   assembled     → every lesson rendered (ready); the course is playable in-app
+ *   published     → creator marked it live in-app (no social posting — courses stay in-app)
+ *   failed        → outline generation errored
+ */
+export const COURSE_STATUS = [
+  'draft', 'outlining', 'outline_ready', 'producing', 'assembled', 'published', 'failed',
+] as const;
+export type CourseStatus = (typeof COURSE_STATUS)[number];
+
+/** Legal course status moves — mirrors CONTENT_TRANSITIONS / CAMPAIGN guard pattern. */
+export const COURSE_TRANSITIONS: Record<CourseStatus, readonly CourseStatus[]> = {
+  draft: ['outlining', 'failed'],
+  outlining: ['outline_ready', 'failed'],
+  outline_ready: ['outlining', 'producing', 'failed'], // regenerate outline, or approve → produce
+  producing: ['assembled', 'failed'],
+  assembled: ['producing', 'published'], // re-render a lesson, or publish in-app
+  published: ['producing'], // re-open to re-render
+  failed: ['outlining'], // retry
+};
+
+/**
+ * A single lesson's state within a course. Every lesson ships (ordered/all-kept), unlike a
+ * campaign's competitive candidates. Driven by the render worker as its ContentJob advances:
+ *   outlined → scripted → rendering → ready | failed
+ */
+export const LESSON_STATUS = ['outlined', 'scripted', 'rendering', 'ready', 'failed'] as const;
+export type LessonStatus = (typeof LESSON_STATUS)[number];
 
 export const SUPPLY_TYPE = ['intra_state', 'inter_state'] as const;
 export type SupplyType = (typeof SUPPLY_TYPE)[number];
