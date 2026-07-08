@@ -8,7 +8,23 @@ import { putObject, presignDownload } from '../modules/storage/storage-service.j
 import { pushToUser } from '../realtime/io.js';
 import { resolveContentConfig, resolveEditConfig } from '../lib/app-settings.js';
 import { editingEnabled, editVideo } from '../lib/video-editor.js';
+import { fetchBroll } from '../lib/broll.js';
 import type { ContentAgent } from '@pixel/shared';
+
+/**
+ * Resolve the brand logo for a job's campaign (if it carries a Brand Kit) → a presigned URL the
+ * editor can overlay as a watermark. Returns null when there's no campaign/brand/logo.
+ */
+async function resolveBrandLogoUrl(campaignId: string | null): Promise<string | null> {
+  if (!campaignId) return null;
+  const campaign = await prisma.contentCampaign.findUnique({ where: { id: campaignId }, select: { brandId: true } });
+  if (!campaign?.brandId) return null;
+  const brand = await prisma.contentBrandKit.findFirst({
+    where: { id: campaign.brandId, deletedAt: null }, select: { logoStorageKey: true },
+  });
+  if (!brand?.logoStorageKey) return null;
+  return presignDownload(brand.logoStorageKey, 3600).catch(() => null);
+}
 
 /**
  * Content-render worker — the AI avatar-video pipeline (§ Content). One BullMQ job per
@@ -108,8 +124,13 @@ export function startContentRenderWorker() {
         if (editingEnabled(editCfg)) {
           await advance(contentJobId, { status: 'editing', rawVideoStorageKey: rawKey });
           const rawUrl = await presignDownload(rawKey, 3600);
+          // Pictory-style enrichment: auto-match stock B-roll to the script (if the feature + a
+          // Pexels key are on) and overlay the campaign's brand logo. Both best-effort — a miss
+          // just means fewer overlays, never a failed edit.
+          const brollClips = editCfg.features.includes('broll') ? await fetchBroll(script, editCfg.pexelsApiKey) : [];
+          const logoUrl = await resolveBrandLogoUrl(job.campaignId);
           const edited = await editVideo(
-            { videoUrl: rawUrl, hookText: script.split(/[.!?\n]/)[0]?.trim() ?? '', script },
+            { videoUrl: rawUrl, hookText: script.split(/[.!?\n]/)[0]?.trim() ?? '', script, brollClips, logoUrl },
             editCfg,
           );
           finalKey = `content/${contentJobId}.mp4`;

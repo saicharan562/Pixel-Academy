@@ -4,6 +4,7 @@ import {
   ContentJobListQuerySchema,
   ContentReviewSchema,
   ScheduleContentSchema,
+  TranslateVideoSchema,
   PERMISSIONS,
   type ContentJobListQuery,
 } from '@pixel/shared';
@@ -78,6 +79,21 @@ contentRouter.post(
   requirePermission(PERMISSIONS.CONTENT_APPROVE),
   validateBody(ScheduleContentSchema),
   asyncHandler(async (req, res) => res.json(await content.scheduleContentPosts(principalOf(req), req.params.id, req.body, ipOf(req)))),
+);
+
+// Video translation (dubbing) — submit, then poll status; result lands in the Media library.
+contentRouter.post(
+  '/:id/translate',
+  requirePermission(PERMISSIONS.CONTENT_CREATE),
+  validateBody(TranslateVideoSchema),
+  asyncHandler(async (req, res) => res.json(await content.translateVideo(principalOf(req), req.params.id, req.body.language, ipOf(req)))),
+);
+
+contentRouter.get(
+  '/:id/translate/:translateId/status',
+  requirePermission(PERMISSIONS.CONTENT_VIEW),
+  asyncHandler(async (req, res) =>
+    res.json(await content.getTranslationStatus(principalOf(req), req.params.id, req.params.translateId, String(req.query.language ?? '')))),
 );
 
 contentRouter.post(

@@ -25,7 +25,7 @@ import { enqueueCampaignScripts, enqueueContentRender } from '../../jobs/queues.
 
 const campaignSelect = {
   id: true, source: true, agentType: true, topic: true, cta: true, landingUrl: true, brief: true,
-  avatarId: true, voiceId: true, folderId: true,
+  avatarId: true, voiceId: true, folderId: true, brandId: true,
   platforms: true, scriptCount: true, status: true, error: true,
   createdByUserId: true, createdAt: true, updatedAt: true,
 } as const;
@@ -76,13 +76,22 @@ export async function getCampaign(principal: AuthPrincipal, id: string) {
   return { ...campaign, candidates, videos, scheduledPosts };
 }
 
-/** Fold the structured brief questions + free-form brief into one guidance string for the writer. */
-function composeBrief(input: CreateCampaignInput): string | null {
+/** A brand kit's defaults, used to fill gaps the user left blank in the brief. */
+interface BrandDefaults {
+  defaultTone: string | null; defaultAudience: string | null; defaultCta: string | null; voiceDescription: string | null;
+}
+
+/**
+ * Fold the structured brief questions + free-form brief into one guidance string for the writer.
+ * A brand kit (if applied) fills any field the user left blank and always appends its brand-voice.
+ */
+function composeBrief(input: CreateCampaignInput, brand?: BrandDefaults | null): string | null {
   const parts = [
-    input.audience && `Target audience: ${input.audience}`,
-    input.tone && `Tone/style: ${input.tone}`,
+    (input.audience || brand?.defaultAudience) && `Target audience: ${input.audience || brand?.defaultAudience}`,
+    (input.tone || brand?.defaultTone) && `Tone/style: ${input.tone || brand?.defaultTone}`,
     input.goal && `Goal / desired action: ${input.goal}`,
     input.keyPoints && `Key points to cover: ${input.keyPoints}`,
+    brand?.voiceDescription && `Brand voice: ${brand.voiceDescription}`,
     input.brief,
   ].filter(Boolean);
   return parts.length ? parts.join('\n') : null;
@@ -98,18 +107,27 @@ export async function createCampaign(principal: AuthPrincipal, input: CreateCamp
   if (!input.draft) await chargeSpend(principal.userId, 'script_batch');
   const source = input.landingUrl ? 'landing' : 'topic';
   const id = uuidv7();
+  // Apply a brand kit if chosen: verify it's the caller's, fold its defaults into the brief and
+  // fall back to its CTA. Silently ignore a stale/foreign brandId rather than failing the create.
+  const brand = input.brandId
+    ? await prisma.contentBrandKit.findFirst({
+        where: { id: input.brandId, ...scopeWhere(principal) },
+        select: { defaultTone: true, defaultAudience: true, defaultCta: true, voiceDescription: true },
+      })
+    : null;
   const campaign = await prisma.contentCampaign.create({
     data: {
       id,
       source,
       agentType: input.agent,
       topic: input.topic ?? null,
-      cta: input.cta ?? null,
+      cta: input.cta ?? brand?.defaultCta ?? null,
       landingUrl: input.landingUrl ?? null,
-      brief: composeBrief(input),
+      brief: composeBrief(input, brand),
       avatarId: input.avatarId ?? null,
       voiceId: input.voiceId ?? null,
       folderId: input.folderId ?? null,
+      brandId: brand ? input.brandId ?? null : null,
       platforms: input.platforms,
       scriptCount: input.scriptCount,
       status: input.draft ? 'draft' : 'scripting',

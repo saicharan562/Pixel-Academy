@@ -1,19 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
-import { Clapperboard, Rocket, Plus, Check, X, RefreshCw, Trash2, Loader2, Download, Folder, FolderPlus } from 'lucide-react';
+import { Clapperboard, Rocket, Plus, Check, X, RefreshCw, Trash2, Loader2, Download, Folder, FolderPlus, Library, Upload, Languages, Wand2 } from 'lucide-react';
 import { CONTENT_AGENT_META, PERMISSIONS, type ContentStatus } from '@pixel/shared';
 import { useAuth } from '../lib/auth.js';
 import { ApiRequestError } from '../lib/api.js';
 import { useToast } from '../components/ui/toast.js';
 import { titleCase } from '../lib/format.js';
 import {
-  Badge, Button, EmptyState, ErrorNote, Input, Modal, PageHeader, SegmentedControl, type Tone,
+  Badge, Button, EmptyState, ErrorNote, Input, Modal, PageHeader, SegmentedControl, Select, type Tone,
 } from '../components/ui.js';
 import {
   useContentJobs, useApproveContentJob, useRejectContentJob,
   useRegenerateContentJob, useDeleteContentJob, fetchContentVideoUrl, type ContentJobRow,
+  useTranslateVideo, useTranslationStatus, type TranslationHandle,
 } from '../features/content/api.js';
+import { useMedia, useUploadMedia, useDeleteMedia, useCreateTalkingPhoto, type MediaAsset } from '../features/assets/api.js';
+import { TRANSLATE_LANGUAGE } from '@pixel/shared';
 import {
   useCampaigns, useFolders, useCreateFolder, useDeleteFolder,
 } from '../features/campaigns/api.js';
@@ -26,7 +29,7 @@ const statusTone: Record<ContentStatus, Tone> = {
 };
 const LIVE: ContentStatus[] = ['draft', 'scripting', 'rendering', 'editing', 'publishing'];
 
-type Tab = 'campaigns' | 'videos';
+type Tab = 'campaigns' | 'videos' | 'media';
 
 export function ContentPage() {
   const { can } = useAuth();
@@ -51,13 +54,16 @@ export function ContentPage() {
           options={[
             { value: 'campaigns', label: <span className="inline-flex items-center gap-1.5"><Rocket className="h-3.5 w-3.5" />Campaigns</span> },
             { value: 'videos', label: <span className="inline-flex items-center gap-1.5"><Clapperboard className="h-3.5 w-3.5" />Videos</span> },
+            { value: 'media', label: <span className="inline-flex items-center gap-1.5"><Library className="h-3.5 w-3.5" />Media</span> },
           ]}
         />
       </div>
 
       {tab === 'campaigns'
         ? <CampaignsTab canCreate={can(PERMISSIONS.CONTENT_CREATE)} folderId={folderId} onFolderChange={setFolderId} onNew={() => setCreating(true)} onOpen={(id) => nav(`/campaigns/${id}`)} />
-        : <VideosTab />}
+        : tab === 'videos'
+        ? <VideosTab />
+        : <MediaTab canManage={can(PERMISSIONS.CONTENT_CREATE)} canDelete={can(PERMISSIONS.CONTENT_DELETE)} />}
 
       {creating && (
         <CampaignBriefModal
@@ -273,6 +279,196 @@ function VideosTab() {
   );
 }
 
+function formatBytes(n: number) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** Reusable asset library — logos, B-roll, images, audio, and translated clips. */
+function MediaTab({ canManage, canDelete }: { canManage: boolean; canDelete: boolean }) {
+  const toast = useToast();
+  const { data, isLoading, error, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } = useMedia();
+  const upload = useUploadMedia();
+  const del = useDeleteMedia();
+  const [talkingPhoto, setTalkingPhoto] = useState(false);
+  const rows = useMemo(() => (data?.pages ?? []).flatMap((p) => p.data), [data]);
+
+  const onPick = (file: File | null) => {
+    if (!file) return;
+    upload.mutate({ file, name: file.name }, {
+      onSuccess: () => toast.success('Uploaded'),
+      onError: (e) => toast.error('Upload failed', e instanceof ApiRequestError ? e.displayMessage : (e as Error).message),
+    });
+  };
+
+  return (
+    <div>
+      {canManage && (
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-sm text-content-secondary transition-colors duration-1 hover:border-line-strong hover:text-content">
+            {upload.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+            Upload media
+            <input type="file" className="hidden" accept="image/*,video/*,audio/*"
+              onChange={(e) => { onPick(e.target.files?.[0] ?? null); e.target.value = ''; }} />
+          </label>
+          <Button variant="secondary" icon={Wand2} onClick={() => setTalkingPhoto(true)}>Talking photo (Captions.ai)</Button>
+          <span className="text-2xs text-content-tertiary">Images, video & audio — reused as B-roll/logos in the edit stage.</span>
+        </div>
+      )}
+      {talkingPhoto && <TalkingPhotoModal onClose={() => setTalkingPhoto(false)} />}
+
+      {error ? (
+        <ErrorNote message={(error as ApiRequestError).displayMessage} onRetry={() => void refetch()} />
+      ) : isLoading ? (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => <div key={i} className="aspect-video rounded-xl border border-line bg-surface-2/40" />)}
+        </div>
+      ) : rows.length === 0 ? (
+        <EmptyState icon={Library} title="No media yet" description="Upload logos, B-roll, images, or audio to reuse across your videos. Translated clips also land here." />
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+            {rows.map((m) => <MediaCard key={m.id} m={m} canDelete={canDelete} onDelete={() => del.mutate(m.id)} />)}
+          </div>
+          {hasNextPage && (
+            <div className="mt-4 flex justify-center">
+              <Button variant="secondary" loading={isFetchingNextPage} onClick={() => void fetchNextPage()}>Load more</Button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function MediaCard({ m, canDelete, onDelete }: { m: MediaAsset; canDelete: boolean; onDelete: () => void }) {
+  return (
+    <div className="group relative overflow-hidden rounded-xl border border-line bg-surface-2">
+      <div className="flex aspect-video items-center justify-center bg-surface-3/40">
+        {m.kind === 'image' && m.url
+          ? <img src={m.url} alt={m.name} className="h-full w-full object-cover" />
+          : m.kind === 'video' && m.url
+          ? <video src={m.url} className="h-full w-full object-cover" muted />
+          : <Library className="h-6 w-6 text-content-tertiary" />}
+      </div>
+      <div className="flex items-center justify-between gap-2 p-2.5">
+        <div className="min-w-0">
+          <p className="truncate text-xs font-medium text-content">{m.name}</p>
+          <p className="text-2xs text-content-tertiary">{titleCase(m.kind)} · {formatBytes(m.sizeBytes)}</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {m.url && <a href={m.url} download className="text-content-tertiary hover:text-content" aria-label="Download"><Download className="h-3.5 w-3.5" /></a>}
+          {canDelete && <button type="button" onClick={() => { if (confirm('Delete this asset?')) onDelete(); }} className="text-content-tertiary hover:text-danger" aria-label="Delete"><Trash2 className="h-3.5 w-3.5" /></button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Generate a talking-photo video (Captions.ai/Mirage) from a library portrait image + audio clip. */
+function TalkingPhotoModal({ onClose }: { onClose: () => void }) {
+  const toast = useToast();
+  const images = useMedia('image');
+  const audios = useMedia('audio');
+  const create = useCreateTalkingPhoto();
+  const imageRows = useMemo(() => (images.data?.pages ?? []).flatMap((p) => p.data), [images.data]);
+  const audioRows = useMemo(() => (audios.data?.pages ?? []).flatMap((p) => p.data), [audios.data]);
+  const [imageMediaId, setImageMediaId] = useState('');
+  const [audioMediaId, setAudioMediaId] = useState('');
+  const [name, setName] = useState('');
+
+  const submit = () => {
+    if (!imageMediaId || !audioMediaId) { toast.error('Pick a portrait image and an audio clip'); return; }
+    create.mutate(
+      { imageMediaId, audioMediaId, name: name.trim() || 'Talking photo' },
+      {
+        onSuccess: () => { toast.success('Talking photo created', 'It’s in your Media library.'); onClose(); },
+        onError: (e) => toast.error('Could not generate', e instanceof ApiRequestError ? e.displayMessage : (e as Error).message),
+      },
+    );
+  };
+
+  const noAssets = imageRows.length === 0 || audioRows.length === 0;
+
+  return (
+    <Modal open onClose={onClose} title="Talking photo · Captions.ai" description="A portrait image + an audio clip become an expressive talking-head video. Upload both to the Media library first." size="md">
+      <div className="space-y-4">
+        {noAssets ? (
+          <ErrorNote message="You need at least one image and one audio asset in your Media library. Upload them, then come back." />
+        ) : (
+          <>
+            <div>
+              <p className="mb-1.5 text-xs font-medium text-content-secondary">Portrait image</p>
+              <Select value={imageMediaId} onChange={(e) => setImageMediaId(e.target.value)}>
+                <option value="">Choose an image…</option>
+                {imageRows.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </Select>
+            </div>
+            <div>
+              <p className="mb-1.5 text-xs font-medium text-content-secondary">Voice audio</p>
+              <Select value={audioMediaId} onChange={(e) => setAudioMediaId(e.target.value)}>
+                <option value="">Choose an audio clip…</option>
+                {audioRows.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </Select>
+            </div>
+            <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Intro — Mani" />
+          </>
+        )}
+        <div className="flex justify-end gap-2 border-t border-line pt-4">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button icon={Wand2} loading={create.isPending} disabled={noAssets} onClick={submit}>Generate · 1 credit</Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Translate an approved/published video into another language; result lands in the Media library. */
+function TranslatePanel({ jobId }: { jobId: string }) {
+  const toast = useToast();
+  const [language, setLanguage] = useState<(typeof TRANSLATE_LANGUAGE)[number]>(TRANSLATE_LANGUAGE[0]);
+  const [handle, setHandle] = useState<TranslationHandle | null>(null);
+  const translate = useTranslateVideo();
+  const status = useTranslationStatus(jobId, handle);
+  const result = status.data;
+
+  const start = () => {
+    translate.mutate({ id: jobId, language }, {
+      onSuccess: (h) => { setHandle(h); toast.success('Translating…', 'Dubbing your video — this can take a few minutes.'); },
+      onError: (e) => toast.error('Could not start', e instanceof ApiRequestError ? e.displayMessage : (e as Error).message),
+    });
+  };
+
+  const done = result?.status === 'completed' && result.media;
+  const failed = result?.status === 'failed';
+
+  return (
+    <div className="rounded-lg border border-line bg-surface-2/40 p-3">
+      <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-content-secondary">
+        <Languages className="h-3.5 w-3.5" />Translate (dub) · 1 credit
+      </p>
+      <div className="flex items-center gap-2">
+        <Select value={language} onChange={(e) => setLanguage(e.target.value as typeof language)} disabled={!!handle && !done && !failed}>
+          {TRANSLATE_LANGUAGE.map((l) => <option key={l} value={l}>{l}</option>)}
+        </Select>
+        {done ? (
+          <a href={result!.media!.url ?? '#'} download className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-sm text-content-secondary hover:border-line-strong hover:text-content">
+            <Download className="h-4 w-4" />Get dub
+          </a>
+        ) : (
+          <Button type="button" variant="secondary" loading={translate.isPending || (!!handle && !failed)}
+            onClick={start} disabled={!!handle && !failed}>
+            {handle && !failed ? 'Dubbing…' : 'Translate'}
+          </Button>
+        )}
+      </div>
+      {failed && <p className="mt-1.5 text-2xs text-danger">Translation failed — try again.</p>}
+      {done && <p className="mt-1.5 text-2xs text-content-tertiary">Saved to the Media library.</p>}
+    </div>
+  );
+}
+
 function SummaryTile({ label, value, tone }: { label: string; value: number; tone: Tone }) {
   const dot: Record<string, string> = { amber: 'bg-warning', green: 'bg-success', violet: 'bg-accent' };
   return (
@@ -385,6 +581,9 @@ function ReviewModal({ job, onClose }: { job: ContentJobRow; onClose: () => void
         {inReview && can(PERMISSIONS.CONTENT_APPROVE) && (
           <Input label="Review note" hint="Optional" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Looks great / re-shoot the hook…" />
         )}
+
+        {/* Dub this video into another language (result lands in the Media library) */}
+        {job.videoStorageKey && can(PERMISSIONS.CONTENT_CREATE) && <TranslatePanel jobId={job.id} />}
 
         <div className="flex items-center justify-between border-t border-line pt-4">
           <div className="flex gap-2">

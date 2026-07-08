@@ -33,6 +33,7 @@ export interface HeygenConfig {
 }
 
 export interface SubmitVideoInput {
+  /** The spoken text for a single-scene render (back-compat). Ignored when `scenes` is given. */
   script: string;
   avatarId: string;
   voiceId?: string;
@@ -44,6 +45,58 @@ export interface SubmitVideoInput {
    * more natural voice pace. Defaults on; set false for a flat/neutral read. See realism notes.
    */
   expressive?: boolean;
+  /**
+   * Multi-scene render (§ Course Creation): one spoken segment per scene. HeyGen accepts an
+   * array of video_inputs and stitches them server-side into one MP4, which is how a long lesson
+   * gets past the ~1,500-char single-scene speech cap up to the plan's per-video ceiling. When
+   * omitted, the render is single-scene from `script` — byte-for-byte the previous behaviour.
+   */
+  scenes?: string[];
+}
+
+/** One video_inputs entry: the shared avatar character + a per-scene voice track. */
+type HeygenSceneInput = { character: Record<string, unknown>; voice: Record<string, unknown> };
+
+/** HeyGen /v2/video/generate request body. Exported shape so the builder can be unit-tested. */
+export interface HeygenGenerateBody {
+  video_inputs: HeygenSceneInput[];
+  dimension: { width: number; height: number };
+}
+
+/**
+ * Build the /v2/video/generate request body. Pure (no network) so the scene fan-out + character
+ * branch are unit-testable. One video_inputs entry per scene; a single scene === one entry ===
+ * the historical single-scene body. The avatar character is identical across scenes (same
+ * presenter); only the spoken text varies per scene.
+ */
+export function buildGenerateBody(input: SubmitVideoInput, cfg: HeygenConfig): HeygenGenerateBody {
+  const expressive = input.expressive ?? true;
+  const scenes = input.scenes && input.scenes.length > 0 ? input.scenes : [input.script];
+
+  // Avatar IV / photo avatars render through the talking_photo character branch; standard
+  // reusable avatars use the avatar branch. Picking the wrong one makes HeyGen reject the id.
+  // Photo/Avatar-IV renders are the stiff ones — give them expressive motion + super-resolution
+  // so gestures and detail read as human. HeyGen ignores unknown fields, so this is safe.
+  const character: Record<string, unknown> =
+    input.avatarKind === 'talking_photo'
+      ? {
+          type: 'talking_photo',
+          talking_photo_id: input.avatarId,
+          ...(expressive ? { talking_style: 'expressive', super_resolution: true } : {}),
+        }
+      : { type: 'avatar', avatar_id: input.avatarId, avatar_style: 'normal' };
+
+  // Voice pacing: a hair below 1.0 reads more naturally than HeyGen's slightly rushed default.
+  // (`speed` is honoured by HeyGen's text-driven voices; ignored where unsupported.)
+  const voiceForScene = (text: string): Record<string, unknown> => {
+    const base = { type: 'text' as const, input_text: text, ...(expressive ? { speed: 0.95 } : {}) };
+    return input.voiceId ? { ...base, voice_id: input.voiceId } : base;
+  };
+
+  return {
+    video_inputs: scenes.map((text) => ({ character, voice: voiceForScene(text) })),
+    dimension: { width: cfg.dimensionW, height: cfg.dimensionH },
+  };
 }
 
 export type HeygenStatus = 'pending' | 'processing' | 'completed' | 'failed';
@@ -60,27 +113,7 @@ function headers(cfg: HeygenConfig) {
 
 /** Kick off a render. Returns HeyGen's video_id used to poll status. */
 export async function submitAvatarVideo(input: SubmitVideoInput, cfg: HeygenConfig): Promise<string> {
-  const expressive = input.expressive ?? true;
-  // Voice pacing: a hair below 1.0 reads more naturally than HeyGen's slightly rushed default.
-  // (`speed` is honoured by HeyGen's text-driven voices; ignored where unsupported.)
-  const voiceBase = { type: 'text' as const, input_text: input.script, ...(expressive ? { speed: 0.95 } : {}) };
-  const voice = input.voiceId ? { ...voiceBase, voice_id: input.voiceId } : voiceBase;
-  // Avatar IV / photo avatars render through the talking_photo character branch; standard
-  // reusable avatars use the avatar branch. Picking the wrong one makes HeyGen reject the id.
-  // Photo/Avatar-IV renders are the stiff ones — give them expressive motion + super-resolution
-  // so gestures and detail read as human. HeyGen ignores unknown fields, so this is safe.
-  const character =
-    input.avatarKind === 'talking_photo'
-      ? {
-          type: 'talking_photo',
-          talking_photo_id: input.avatarId,
-          ...(expressive ? { talking_style: 'expressive', super_resolution: true } : {}),
-        }
-      : { type: 'avatar', avatar_id: input.avatarId, avatar_style: 'normal' };
-  const body = {
-    video_inputs: [{ character, voice }],
-    dimension: { width: cfg.dimensionW, height: cfg.dimensionH },
-  };
+  const body = buildGenerateBody(input, cfg);
   const res = await fetch(`${API_BASE}/v2/video/generate`, {
     method: 'POST',
     headers: headers(cfg),
@@ -319,6 +352,49 @@ export async function createVoiceClone(apiKey: string, audioUrl: string, name: s
     throw new Error(`HeyGen voice clone failed: ${res.status} ${JSON.stringify(data.error ?? data).slice(0, 200)}`);
   }
   return id;
+}
+
+/**
+ * Video translation (dubbing) — submit a finished video URL + target language, get a translation
+ * job id to poll. BEST-EFFORT: HeyGen's video-translate endpoint/shape varies by plan and API
+ * version; confirm against current docs on a live key. Renders a new dubbed MP4.
+ */
+export async function submitVideoTranslation(apiKey: string, videoUrl: string, language: string, title: string): Promise<string> {
+  const res = await fetch(`${API_BASE}/v2/video_translate`, {
+    method: 'POST',
+    headers: { 'X-Api-Key': apiKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ video_url: videoUrl, output_language: language, title }),
+    signal: AbortSignal.timeout(SUBMIT_TIMEOUT_MS),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: unknown;
+    data?: { video_translate_id?: string; id?: string };
+  };
+  const id = data.data?.video_translate_id ?? data.data?.id;
+  if (!res.ok || data.error || !id) {
+    throw new Error(`HeyGen video translate failed: ${res.status} ${JSON.stringify(data.error ?? data).slice(0, 200)}`);
+  }
+  return id;
+}
+
+/** Poll a translation job. Returns the dubbed video URL once ready. */
+export async function getTranslationStatus(apiKey: string, translateId: string): Promise<HeygenStatusResult> {
+  const res = await fetch(`${API_BASE}/v2/video_translate/${encodeURIComponent(translateId)}`, {
+    headers: { 'X-Api-Key': apiKey, Accept: 'application/json' },
+    signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    data?: { status?: string; url?: string | null; video_url?: string | null; message?: string };
+  };
+  if (!res.ok) throw new Error(`HeyGen translate status failed: ${res.status}`);
+  const raw = (data.data?.status ?? 'processing').toLowerCase();
+  const status: HeygenStatus =
+    raw === 'success' || raw === 'completed' ? 'completed' : raw === 'failed' ? 'failed' : raw === 'pending' ? 'pending' : 'processing';
+  return {
+    status,
+    videoUrl: data.data?.url ?? data.data?.video_url ?? null,
+    error: status === 'failed' ? data.data?.message ?? 'translation failed' : null,
+  };
 }
 
 /** Download the finished MP4 into a Buffer for upload to object storage. */

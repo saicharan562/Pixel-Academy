@@ -27,6 +27,7 @@ import { kbRouter } from './modules/kb/kb-routes.js';
 import { dealsRouter } from './modules/deals/deals-routes.js';
 import { contentRouter } from './modules/content/content-routes.js';
 import { campaignsRouter } from './modules/campaigns/campaigns-routes.js';
+import { assetsRouter } from './modules/assets/assets-routes.js';
 import { settingsRouter } from './modules/settings/settings-routes.js';
 import { reportsRouter } from './modules/reports/reports-routes.js';
 
@@ -71,6 +72,7 @@ export function createApp(): Express {
   app.use('/deals', dealsRouter);
   app.use('/content', contentRouter);
   app.use('/campaigns', campaignsRouter);
+  app.use('/assets', assetsRouter);
   app.use('/settings', settingsRouter);
   app.use('/reports', reportsRouter);
 

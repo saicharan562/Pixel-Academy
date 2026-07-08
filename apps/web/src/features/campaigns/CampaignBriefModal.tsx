@@ -10,6 +10,7 @@ import { titleCase } from '../../lib/format.js';
 import { Button, ErrorNote, Input, Modal, Select, Textarea } from '../../components/ui.js';
 import { useCreateCampaign } from './api.js';
 import { useHeygenAssets } from '../settings/api.js';
+import { useBrandKits } from '../assets/api.js';
 
 /**
  * Script-first brief. Collects the agent, source (topic+CTA or landing URL), a short set of
@@ -41,6 +42,8 @@ export function CampaignBriefModal({
   const [platforms, setPlatforms] = useState<ContentPlatform[]>(['instagram']);
   const [avatarId, setAvatarId] = useState('');
   const [voiceId, setVoiceId] = useState('');
+  const [brandId, setBrandId] = useState('');
+  const { data: brandKits = [] } = useBrandKits();
 
   const toggle = (p: ContentPlatform) =>
     setPlatforms((cur) => (cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p]));
@@ -57,6 +60,7 @@ export function CampaignBriefModal({
       ...(avatarId ? { avatarId } : {}),
       ...(voiceId ? { voiceId } : {}),
       ...(folderId ? { folderId } : {}),
+      ...(brandId ? { brandId } : {}),
       ...(draft ? { draft: true } : {}),
     };
   }
@@ -101,6 +105,19 @@ export function CampaignBriefModal({
       <form onSubmit={submit} className="space-y-4">
         {/* Avatar-first: choose who presents before anything is written or rendered */}
         <AvatarVoiceFields avatarId={avatarId} voiceId={voiceId} onAvatar={setAvatarId} onVoice={setVoiceId} />
+
+        {/* Brand Kit: apply saved brand defaults (voice, tone, audience, CTA) to this campaign */}
+        {brandKits.length > 0 && (
+          <div>
+            <p className="mb-1.5 text-xs font-medium text-content-secondary">
+              Brand <span className="text-content-tertiary">· applies your saved tone, audience & CTA</span>
+            </p>
+            <Select value={brandId} onChange={(e) => setBrandId(e.target.value)}>
+              <option value="">No brand</option>
+              {brandKits.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </Select>
+          </div>
+        )}
 
         {/* Agent */}
         <div>

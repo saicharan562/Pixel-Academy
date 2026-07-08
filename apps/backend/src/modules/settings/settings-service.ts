@@ -61,16 +61,19 @@ export async function getContentSettings(): Promise<ContentSettingsView> {
 
   // Video editing
   const ep = raw.get(SETTING_KEYS.EDIT_PROVIDER) ?? env.EDIT_PROVIDER;
-  const editProvider = ep === 'cloud' || ep === 'remotion' ? ep : 'stub';
+  const editProvider = ep === 'cloud' || ep === 'remotion' || ep === 'captions_ai' ? ep : 'stub';
   const editFeatures = (raw.get(SETTING_KEYS.EDIT_FEATURES) ?? env.EDIT_FEATURES)
     .split(',').map((f) => f.trim()).filter((f): f is EditFeature => (EDIT_FEATURE as readonly string[]).includes(f));
   const remotionRenderUrl = raw.get(SETTING_KEYS.REMOTION_RENDER_URL) ?? env.REMOTION_RENDER_URL ?? '';
   const editMusicUrl = raw.get(SETTING_KEYS.EDIT_MUSIC_URL) ?? env.EDIT_MUSIC_URL ?? '';
   const shotstackApiKey = secretView(SETTING_KEYS.SHOTSTACK_API_KEY, raw.get(SETTING_KEYS.SHOTSTACK_API_KEY), env.SHOTSTACK_API_KEY);
   const pexelsApiKey = secretView(SETTING_KEYS.PEXELS_API_KEY, raw.get(SETTING_KEYS.PEXELS_API_KEY), env.PEXELS_API_KEY);
+  const captionsApiKey = secretView(SETTING_KEYS.CAPTIONS_API_KEY, raw.get(SETTING_KEYS.CAPTIONS_API_KEY), env.CAPTIONS_API_KEY);
+  const captionsTemplateId = raw.get(SETTING_KEYS.CAPTIONS_TEMPLATE_ID) ?? env.CAPTIONS_TEMPLATE_ID ?? '';
   const editReady =
     editProvider === 'cloud' ? shotstackApiKey.configured
       : editProvider === 'remotion' ? remotionRenderUrl.length > 0
+      : editProvider === 'captions_ai' ? captionsApiKey.configured && captionsTemplateId.length > 0
       : true;
 
   // Edit-Analysis engine
@@ -116,6 +119,8 @@ export async function getContentSettings(): Promise<ContentSettingsView> {
     editMusicUrl,
     shotstackApiKey,
     pexelsApiKey,
+    captionsApiKey,
+    captionsTemplateId,
     editReady,
     analysisProvider,
     analysisServiceUrl,
@@ -268,6 +273,8 @@ export async function updateContentSettings(
     [SETTING_KEYS.REMOTION_RENDER_URL]: input.remotionRenderUrl,
     [SETTING_KEYS.EDIT_MUSIC_URL]: input.editMusicUrl,
     [SETTING_KEYS.PEXELS_API_KEY]: input.pexelsApiKey,
+    [SETTING_KEYS.CAPTIONS_API_KEY]: input.captionsApiKey,
+    [SETTING_KEYS.CAPTIONS_TEMPLATE_ID]: input.captionsTemplateId,
     // Edit-Analysis engine
     [SETTING_KEYS.EDIT_ANALYSIS_PROVIDER]: input.analysisProvider,
     [SETTING_KEYS.ANALYSIS_SERVICE_URL]: input.analysisServiceUrl,

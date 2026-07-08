@@ -14,7 +14,13 @@ import { logger } from '../../lib/logger.js';
 import { cursorArgs, toPage } from '../../lib/pagination.js';
 import { writeAudit } from '../audit/audit-service.js';
 import { enqueueContentRender, enqueueScheduledPost } from '../../jobs/queues.js';
-import { presignDownload, deleteObject } from '../storage/storage-service.js';
+import { presignDownload, deleteObject, putObject, buildStorageKey } from '../storage/storage-service.js';
+import { resolveContentConfig } from '../../lib/app-settings.js';
+import { chargeSpend } from '../../lib/spend-guard.js';
+import {
+  submitVideoTranslation, getTranslationStatus as heygenTranslationStatus, downloadVideo,
+} from '../../lib/heygen.js';
+import type { TranslateLanguage } from '@pixel/shared';
 
 /** Presigned review URL lifetime — long enough to watch + scrub a short clip, not indefinite. */
 const REVIEW_URL_TTL = 30 * 60; // 30 min
@@ -89,6 +95,53 @@ export async function getContentVideoUrl(principal: AuthPrincipal, id: string) {
   const job = await loadVisible(principal, id);
   if (!job.videoStorageKey) throw badRequest('No rendered video for this job yet');
   return { url: await presignDownload(job.videoStorageKey, REVIEW_URL_TTL) };
+}
+
+/**
+ * Kick off a HeyGen dubbing of this video into another language. Charges 1 credit and returns a
+ * translation id the client polls via getTranslationStatus. Best-effort against HeyGen's API.
+ */
+export async function translateVideo(principal: AuthPrincipal, id: string, language: TranslateLanguage, ip: string | null) {
+  const job = await loadVisible(principal, id);
+  if (!job.videoStorageKey) throw badRequest('This video has no rendered file to translate');
+  const cfg = await resolveContentConfig();
+  if (!cfg.heygenApiKey) throw badRequest('Add a HeyGen API key in Settings to translate videos.');
+  await chargeSpend(principal.userId, 'translate');
+  // HeyGen fetches the source over HTTPS — hand it a longer-lived presigned GET.
+  const sourceUrl = await presignDownload(job.videoStorageKey, 3600);
+  const translateId = await submitVideoTranslation(cfg.heygenApiKey, sourceUrl, language, `${job.topic} · ${language}`);
+  await writeAudit({ actorId: principal.userId, action: 'content.translate', entityType: 'content_job', entityId: id, after: { language }, ip });
+  return { translateId, language };
+}
+
+/**
+ * Poll a translation job. When it completes we download the dubbed MP4 and store it in the Media
+ * library (kind: video), so it's reusable and downloadable — then return that asset.
+ */
+export async function getTranslationStatus(principal: AuthPrincipal, id: string, translateId: string, language: string) {
+  const job = await loadVisible(principal, id);
+  const cfg = await resolveContentConfig();
+  if (!cfg.heygenApiKey) throw badRequest('Add a HeyGen API key in Settings.');
+  const s = await heygenTranslationStatus(cfg.heygenApiKey, translateId);
+  if (s.status !== 'completed' || !s.videoUrl) {
+    return { status: s.status, media: null as null | { id: string; url: string | null } };
+  }
+  // Completed — but only store once. If a media asset already exists for this translation key, reuse it.
+  const storageKey = buildStorageKey('media/video', `translated-${translateId}.mp4`);
+  const existing = await prisma.contentMedia.findFirst({ where: { storageKey, deletedAt: null }, select: { id: true, storageKey: true } });
+  if (existing) {
+    return { status: s.status, media: { id: existing.id, url: await presignDownload(existing.storageKey, 3600).catch(() => null) } };
+  }
+  const buffer = await downloadVideo(s.videoUrl);
+  await putObject(storageKey, buffer, 'video/mp4');
+  const mediaId = uuidv7();
+  await prisma.contentMedia.create({
+    data: {
+      id: mediaId, name: `${job.topic} · ${language}`, kind: 'video', storageKey,
+      mimeType: 'video/mp4', sizeBytes: buffer.length, createdByUserId: principal.userId,
+    },
+  });
+  return { status: s.status, media: { id: mediaId, url: await presignDownload(storageKey, 3600).catch(() => null) } };
 }
 
 export async function createContentJob(principal: AuthPrincipal, input: CreateContentJobInput, ip: string | null) {

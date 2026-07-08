@@ -1,9 +1,10 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   ContentStatus,
   ContentPlatform,
   ContentAgent,
   ContentReviewInput,
+  TranslateLanguage,
 } from '@pixel/shared';
 import { api } from '../../lib/api.js';
 
@@ -99,4 +100,31 @@ export function useDeleteContentJob() {
 /** Fetch a fresh presigned URL to play the rendered MP4 (only when a job has video). */
 export function fetchContentVideoUrl(id: string) {
   return api.get<{ url: string }>(`/content/${id}/video-url`);
+}
+
+// ── Video translation (dubbing) ──
+export interface TranslationHandle { translateId: string; language: string }
+export type TranslationStatus = 'pending' | 'processing' | 'completed' | 'failed';
+export interface TranslationResult { status: TranslationStatus; media: { id: string; url: string | null } | null }
+
+/** Kick off a HeyGen dubbing of a rendered video into another language. */
+export function useTranslateVideo() {
+  return useMutation({
+    mutationFn: ({ id, language }: { id: string; language: TranslateLanguage }) =>
+      api.post<TranslationHandle>(`/content/${id}/translate`, { language }),
+  });
+}
+
+/** Poll a translation job; when done the dubbed clip is in the Media library (result.media). */
+export function useTranslationStatus(id: string, handle: TranslationHandle | null) {
+  return useQuery({
+    queryKey: ['translation', id, handle?.translateId],
+    enabled: !!handle,
+    refetchInterval: (q) => {
+      const s = q.state.data?.status;
+      return s === 'completed' || s === 'failed' ? false : 6000;
+    },
+    queryFn: () =>
+      api.get<TranslationResult>(`/content/${id}/translate/${handle!.translateId}/status?language=${encodeURIComponent(handle!.language)}`),
+  });
 }

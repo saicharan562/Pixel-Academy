@@ -1,5 +1,6 @@
 import type { EditFeature } from '@pixel/shared';
 import { logger } from './logger.js';
+import { captionVideo } from './captions.js';
 
 /**
  * AI video-editor seam (§ Content editing). Runs AFTER HeyGen render, BEFORE review: turns the
@@ -15,18 +16,22 @@ import { logger } from './logger.js';
  */
 
 export interface EditConfig {
-  provider: 'stub' | 'cloud' | 'remotion';
+  provider: 'stub' | 'cloud' | 'remotion' | 'captions_ai';
   features: EditFeature[];
   shotstackApiKey: string | null;
   remotionRenderUrl: string | null;
   musicUrl: string | null;
   pexelsApiKey: string | null;
+  captionsApiKey: string | null;
+  captionsTemplateId: string | null;
 }
 
 export interface EditInput {
   videoUrl: string; // presigned URL to the raw HeyGen MP4
   hookText: string; // first line of the script → title card
   script: string;
+  brollClips?: { src: string }[]; // stock cutaways matched to the script (Pexels), overlaid in windows
+  logoUrl?: string | null; // brand logo (from the campaign's Brand Kit) → corner watermark
 }
 
 export interface EditResult {
@@ -42,7 +47,20 @@ export function editingEnabled(cfg: EditConfig): boolean {
 export async function editVideo(input: EditInput, cfg: EditConfig): Promise<EditResult> {
   if (cfg.provider === 'cloud') return editCloud(input, cfg);
   if (cfg.provider === 'remotion') return editRemotion(input, cfg);
+  if (cfg.provider === 'captions_ai') return editCaptionsAi(input, cfg);
   throw new Error('editVideo called with stub provider'); // guarded by editingEnabled
+}
+
+// ───────────────────────── Captions.ai (Mirage) ─────────────────────────
+// Best fit for captions specifically: Mirage transcribes + burns animated, template-styled
+// subtitles. It doesn't do hooks/B-roll/music, so those features are ignored on this engine.
+async function editCaptionsAi(input: EditInput, cfg: EditConfig): Promise<EditResult> {
+  if (!cfg.captionsApiKey) throw new Error('Captions.ai selected but the API key is missing (add it in Settings)');
+  if (!cfg.captionsTemplateId) throw new Error('Captions.ai needs a caption template id (set it in Settings)');
+  const raw = await download(input.videoUrl);
+  const captioned = await captionVideo(cfg.captionsApiKey, raw, cfg.captionsTemplateId);
+  logger.info('[edit] Captions.ai caption render complete');
+  return { provider: 'captions_ai', videoBuffer: captioned };
 }
 
 async function download(url: string, timeoutMs = 120_000): Promise<Buffer> {
@@ -58,10 +76,39 @@ async function editCloud(input: EditInput, cfg: EditConfig): Promise<EditResult>
   if (!cfg.shotstackApiKey) throw new Error('Cloud editor selected but Shotstack API key is missing (add it in Settings)');
   const has = (f: EditFeature) => cfg.features.includes(f);
 
-  // Base track: the rendered avatar video.
+  // Tracks render bottom-first: the base avatar video sits at the BOTTOM of the array, and each
+  // track we unshift stacks visually on top of it (B-roll cutaways → logo → hook → captions).
   const tracks: unknown[] = [
     { clips: [{ asset: { type: 'video', src: input.videoUrl }, start: 0, length: 'auto' }] },
   ];
+
+  // B-roll cutaways: overlay each stock clip full-frame for a short window, spaced through the
+  // video, so it cuts away from the talking head to relevant footage (Pictory-style). Kept above
+  // the avatar but below captions/logo so text stays legible.
+  const broll = input.brollClips ?? [];
+  if (has('broll') && broll.length > 0) {
+    const WINDOW = 2.5; // seconds each cutaway is shown
+    const GAP = 3.5; // avatar-only gap between cutaways
+    const clips = broll.map((c, i) => ({
+      asset: { type: 'video', src: c.src, volume: 0 },
+      start: 2 + i * (WINDOW + GAP), // leave the first 2s on the presenter (the hook)
+      length: WINDOW,
+      fit: 'cover',
+      transition: { in: 'fade', out: 'fade' },
+    }));
+    tracks.unshift({ clips });
+  }
+
+  // Brand logo watermark, top-right, for the whole video.
+  if (input.logoUrl) {
+    tracks.unshift({
+      clips: [{
+        asset: { type: 'image', src: input.logoUrl },
+        start: 0, length: 'auto', position: 'topRight', offset: { x: -0.04, y: -0.04 }, scale: 0.12, opacity: 0.9,
+      }],
+    });
+  }
+
   // Hook title card over the first 3s.
   if (has('hook') && input.hookText) {
     tracks.unshift({
@@ -71,7 +118,7 @@ async function editCloud(input: EditInput, cfg: EditConfig): Promise<EditResult>
       }],
     });
   }
-  // Auto-captions (Shotstack transcribes the source audio).
+  // Auto-captions (Shotstack transcribes the source audio). On top so text is never occluded.
   if (has('captions')) {
     tracks.unshift({ clips: [{ asset: { type: 'caption', src: input.videoUrl }, start: 0, length: 'auto' }] });
   }
@@ -126,6 +173,8 @@ async function editRemotion(input: EditInput, cfg: EditConfig): Promise<EditResu
       script: input.script,
       features: cfg.features,
       musicUrl: cfg.musicUrl,
+      brollClips: input.brollClips ?? [],
+      logoUrl: input.logoUrl ?? null,
     }),
     signal: AbortSignal.timeout(8 * 60_000),
   });

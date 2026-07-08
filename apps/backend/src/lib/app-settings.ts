@@ -35,6 +35,8 @@ export const SETTING_KEYS = {
   REMOTION_RENDER_URL: 'REMOTION_RENDER_URL',
   EDIT_MUSIC_URL: 'EDIT_MUSIC_URL',
   PEXELS_API_KEY: 'PEXELS_API_KEY',
+  CAPTIONS_API_KEY: 'CAPTIONS_API_KEY',
+  CAPTIONS_TEMPLATE_ID: 'CAPTIONS_TEMPLATE_ID',
   // Edit-Analysis engine
   EDIT_ANALYSIS_PROVIDER: 'EDIT_ANALYSIS_PROVIDER',
   ANALYSIS_SERVICE_URL: 'ANALYSIS_SERVICE_URL',
@@ -55,6 +57,7 @@ export const SECRET_KEYS = new Set<string>([
   SETTING_KEYS.YOUTUBE_ACCESS_TOKEN,
   SETTING_KEYS.SHOTSTACK_API_KEY,
   SETTING_KEYS.PEXELS_API_KEY,
+  SETTING_KEYS.CAPTIONS_API_KEY,
   SETTING_KEYS.ANTHROPIC_API_KEY,
 ]);
 
@@ -118,19 +121,21 @@ export async function resolvePublishConfig(): Promise<PublishConfig> {
 }
 
 export interface EditConfig {
-  provider: 'stub' | 'cloud' | 'remotion';
+  provider: 'stub' | 'cloud' | 'remotion' | 'captions_ai';
   features: EditFeature[];
   shotstackApiKey: string | null;
   remotionRenderUrl: string | null;
   musicUrl: string | null;
   pexelsApiKey: string | null;
+  captionsApiKey: string | null;
+  captionsTemplateId: string | null;
 }
 
 /** The effective video-editing config the render worker runs with (DB over env). */
 export async function resolveEditConfig(): Promise<EditConfig> {
   const db = await loadDbSettings();
   const p = pick(db, SETTING_KEYS.EDIT_PROVIDER, env.EDIT_PROVIDER);
-  const provider = p === 'cloud' || p === 'remotion' ? p : 'stub';
+  const provider = p === 'cloud' || p === 'remotion' || p === 'captions_ai' ? p : 'stub';
   const featuresRaw = pick(db, SETTING_KEYS.EDIT_FEATURES, env.EDIT_FEATURES) ?? '';
   const features = featuresRaw.split(',').map((f) => f.trim()).filter((f): f is EditFeature =>
     (EDIT_FEATURE as readonly string[]).includes(f));
@@ -141,6 +146,8 @@ export async function resolveEditConfig(): Promise<EditConfig> {
     remotionRenderUrl: pick(db, SETTING_KEYS.REMOTION_RENDER_URL, env.REMOTION_RENDER_URL),
     musicUrl: pick(db, SETTING_KEYS.EDIT_MUSIC_URL, env.EDIT_MUSIC_URL),
     pexelsApiKey: pick(db, SETTING_KEYS.PEXELS_API_KEY, env.PEXELS_API_KEY),
+    captionsApiKey: pick(db, SETTING_KEYS.CAPTIONS_API_KEY, env.CAPTIONS_API_KEY),
+    captionsTemplateId: pick(db, SETTING_KEYS.CAPTIONS_TEMPLATE_ID, env.CAPTIONS_TEMPLATE_ID),
   };
 }
 

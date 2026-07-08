@@ -84,12 +84,14 @@ const EnvSchema = z.object({
   YOUTUBE_ACCESS_TOKEN: z.string().optional(), // OAuth access token for YouTube Data API
 
   // AI video editing (post-render). `stub` = passthrough (no edit), safe default.
-  EDIT_PROVIDER: z.enum(['stub', 'cloud', 'remotion']).default('stub'),
+  EDIT_PROVIDER: z.enum(['stub', 'cloud', 'remotion', 'captions_ai']).default('stub'),
   EDIT_FEATURES: z.string().default('captions,hook'), // comma list: captions,hook,music,broll
   SHOTSTACK_API_KEY: z.string().optional(),
   REMOTION_RENDER_URL: z.string().optional(),
   EDIT_MUSIC_URL: z.string().optional(),
   PEXELS_API_KEY: z.string().optional(), // stock footage for B-roll
+  CAPTIONS_API_KEY: z.string().optional(), // Captions.ai (Mirage) — captions engine + talking-photo
+  CAPTIONS_TEMPLATE_ID: z.string().optional(), // Mirage caption template id
 
   // Edit-Analysis engine (analysis-bundle.v1). `stub` = canned deterministic bundle, no
   // external calls. `local`/`cloud` POST the video to the FastAPI analysis-service.

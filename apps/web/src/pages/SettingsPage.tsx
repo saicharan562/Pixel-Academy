@@ -1,17 +1,21 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { KeyRound, CheckCircle2, CircleSlash, Sparkles, Video, Send, Wand2, RotateCcw, Scissors, Upload, ShieldAlert, Loader2, Mic } from 'lucide-react';
+import { KeyRound, CheckCircle2, CircleSlash, Sparkles, Video, Send, Wand2, RotateCcw, Scissors, Upload, ShieldAlert, Loader2, Mic, Palette, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
-  CONTENT_AGENT_META, EDIT_FEATURE, EDIT_FEATURE_META, AVATAR_CREATE_METHOD, AVATAR_METHOD_META,
+  CONTENT_AGENT_META, EDIT_FEATURE, EDIT_FEATURE_META, AVATAR_CREATE_METHOD, AVATAR_METHOD_META, PERMISSIONS,
   type ContentSettingsInput, type PublishProvider, type EditProvider, type EditFeature, type SecretSettingView,
   type AvatarCreateMethod,
 } from '@pixel/shared';
 import { ApiRequestError } from '../lib/api.js';
+import { useAuth } from '../lib/auth.js';
 import { useToast } from '../components/ui/toast.js';
 import { Badge, Button, ErrorNote, Input, PageHeader, Select, Textarea } from '../components/ui.js';
 import {
   useContentSettings, useUpdateContentSettings, useHeygenAssets, useCreateAvatarFromPhoto, useAvatarTrainingStatus, useCloneVoice,
   type HeygenAvatarOption, type HeygenVoiceOption,
 } from '../features/settings/api.js';
+import {
+  useBrandKits, useCreateBrandKit, useUpdateBrandKit, useDeleteBrandKit, uploadBrandLogo, type BrandKit,
+} from '../features/assets/api.js';
 
 /**
  * Settings → Content agent. Admin-only. Secret API keys are write-only: the page shows only
@@ -44,6 +48,8 @@ export function SettingsPage() {
   const [editMusicUrl, setEditMusicUrl] = useState('');
   const [shotstackApiKey, setShotstackApiKey] = useState('');
   const [pexelsApiKey, setPexelsApiKey] = useState('');
+  const [captionsApiKey, setCaptionsApiKey] = useState('');
+  const [captionsTemplateId, setCaptionsTemplateId] = useState('');
   // Secret fields (empty unless the user is entering a new value).
   const [geminiApiKey, setGeminiApiKey] = useState('');
   const [heygenApiKey, setHeygenApiKey] = useState('');
@@ -67,6 +73,7 @@ export function SettingsPage() {
     setEditFeatures(data.editFeatures);
     setRemotionRenderUrl(data.remotionRenderUrl);
     setEditMusicUrl(data.editMusicUrl);
+    setCaptionsTemplateId(data.captionsTemplateId);
   }, [data]);
 
   const toggleFeature = (f: EditFeature) =>
@@ -106,6 +113,8 @@ export function SettingsPage() {
     input.editMusicUrl = editMusicUrl;
     if (shotstackApiKey) input.shotstackApiKey = shotstackApiKey;
     if (pexelsApiKey) input.pexelsApiKey = pexelsApiKey;
+    if (captionsApiKey) input.captionsApiKey = captionsApiKey;
+    input.captionsTemplateId = captionsTemplateId;
     try {
       await update.mutateAsync(input);
       setGeminiApiKey('');
@@ -115,6 +124,7 @@ export function SettingsPage() {
       setYoutubeAccessToken('');
       setShotstackApiKey('');
       setPexelsApiKey('');
+      setCaptionsApiKey('');
       toast.success('Settings saved', 'New config applies to the next video.');
     } catch (e2) {
       setErr(e2 instanceof ApiRequestError ? e2.displayMessage : 'Failed to save settings');
@@ -229,6 +239,7 @@ export function SettingsPage() {
               <option value="stub">Off (post the raw render)</option>
               <option value="cloud">Cloud API (Shotstack)</option>
               <option value="remotion">Remotion (self-hosted)</option>
+              <option value="captions_ai">Captions.ai (auto-captions)</option>
             </Select>
             {editProvider !== 'stub' && (
               <>
@@ -255,13 +266,25 @@ export function SettingsPage() {
                 {editProvider === 'remotion' && (
                   <Input label="Remotion render service URL" value={remotionRenderUrl} onChange={(e) => setRemotionRenderUrl(e.target.value)} placeholder="https://your-remotion-render.example.com/render" />
                 )}
+                {editProvider === 'captions_ai' && (
+                  <>
+                    <SecretField label="Captions.ai (Mirage) API key" placeholder="Paste your Mirage key" status={data.captionsApiKey}
+                      value={captionsApiKey} onChange={setCaptionsApiKey} onClear={() => void clearSecret({ captionsApiKey: '' })} />
+                    <Input label="Caption template ID" value={captionsTemplateId} onChange={(e) => setCaptionsTemplateId(e.target.value)} placeholder="ctpl_… (from the Mirage template gallery)" />
+                    <p className="text-2xs text-content-tertiary">Burns animated, template-styled subtitles onto the render. Other edit features (hook/music/B-roll) don't apply to this engine.</p>
+                  </>
+                )}
                 {editFeatures.includes('music') && (
                   <Input label="Background music URL" hint="Public MP3 URL" value={editMusicUrl} onChange={(e) => setEditMusicUrl(e.target.value)} placeholder="https://…/track.mp3" />
                 )}
                 {editFeatures.includes('broll') && (
-                  <SecretField label="Pexels API key" placeholder="For B-roll stock footage" status={data.pexelsApiKey}
-                    value={pexelsApiKey} onChange={setPexelsApiKey} onClear={() => void clearSecret({ pexelsApiKey: '' })} />
+                  <>
+                    <SecretField label="Pexels API key" placeholder="For B-roll stock footage" status={data.pexelsApiKey}
+                      value={pexelsApiKey} onChange={setPexelsApiKey} onClear={() => void clearSecret({ pexelsApiKey: '' })} />
+                    <p className="text-2xs text-content-tertiary">Stock clips are auto-matched to the script and cut over the avatar. Free key from pexels.com/api.</p>
+                  </>
                 )}
+                <p className="text-2xs text-content-tertiary">Tip: apply a Brand Kit to a campaign and its logo is auto-overlaid on every edited video.</p>
               </>
             )}
           </Section>
@@ -324,6 +347,131 @@ export function SettingsPage() {
           </div>
         </form>
       )}
+
+      <div className="mt-6"><BrandKitManager /></div>
+    </div>
+  );
+}
+
+/**
+ * Brand Kit — create/edit/delete reusable brand defaults (logo, colours, voice, default
+ * CTA/tone/audience). Applied to campaigns from the brief so every video is on-brand. Self-contained
+ * CRUD (its own queries), independent of the settings form's Save.
+ */
+function BrandKitManager() {
+  const { can } = useAuth();
+  const toast = useToast();
+  const { data: kits = [], isLoading } = useBrandKits();
+  const del = useDeleteBrandKit();
+  const [editing, setEditing] = useState<BrandKit | 'new' | null>(null);
+  const canManage = can(PERMISSIONS.CONTENT_CREATE);
+
+  return (
+    <Section icon={Palette} title="Brand Kit" desc="Reusable brand defaults — logo, colours, voice, default CTA/tone/audience. Pick a brand in the campaign brief to apply it.">
+      {isLoading ? (
+        <div className="h-16 rounded-lg border border-line bg-surface-2/40" />
+      ) : (
+        <div className="space-y-2.5">
+          {kits.map((k) => (
+            <div key={k.id} className="flex items-center gap-3 rounded-lg border border-line bg-surface-2/40 p-2.5">
+              <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md border border-line bg-surface">
+                {k.logoUrl ? <img src={k.logoUrl} alt="" className="h-full w-full object-contain" /> : <div className="flex h-full w-full items-center justify-center text-content-tertiary"><Palette className="h-4 w-4" /></div>}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium text-content">{k.name}</p>
+                <p className="truncate text-2xs text-content-tertiary">{[k.defaultTone, k.defaultAudience].filter(Boolean).join(' · ') || 'No defaults set'}</p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {k.primaryColor && <span className="h-4 w-4 rounded-full border border-line" style={{ background: k.primaryColor }} />}
+                {k.accentColor && <span className="h-4 w-4 rounded-full border border-line" style={{ background: k.accentColor }} />}
+              </div>
+              {canManage && (
+                <div className="flex items-center gap-1.5">
+                  <button type="button" onClick={() => setEditing(k)} className="text-content-tertiary hover:text-content" aria-label="Edit"><Pencil className="h-3.5 w-3.5" /></button>
+                  {can(PERMISSIONS.CONTENT_DELETE) && (
+                    <button type="button" aria-label="Delete"
+                      onClick={() => { if (confirm(`Delete brand "${k.name}"? Campaigns keep their content.`)) del.mutate(k.id, { onError: (e) => toast.error('Delete failed', e instanceof ApiRequestError ? e.displayMessage : undefined) }); }}
+                      className="text-content-tertiary hover:text-danger"><Trash2 className="h-3.5 w-3.5" /></button>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+          {kits.length === 0 && <p className="text-xs text-content-tertiary">No brands yet.</p>}
+          {canManage && editing === null && (
+            <Button type="button" variant="secondary" icon={Plus} onClick={() => setEditing('new')}>New brand</Button>
+          )}
+        </div>
+      )}
+      {editing !== null && <BrandKitForm kit={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+    </Section>
+  );
+}
+
+function BrandKitForm({ kit, onClose }: { kit: BrandKit | null; onClose: () => void }) {
+  const toast = useToast();
+  const create = useCreateBrandKit();
+  const patch = useUpdateBrandKit();
+  const [name, setName] = useState(kit?.name ?? '');
+  const [primaryColor, setPrimaryColor] = useState(kit?.primaryColor ?? '');
+  const [accentColor, setAccentColor] = useState(kit?.accentColor ?? '');
+  const [defaultCta, setDefaultCta] = useState(kit?.defaultCta ?? '');
+  const [defaultTone, setDefaultTone] = useState(kit?.defaultTone ?? '');
+  const [defaultAudience, setDefaultAudience] = useState(kit?.defaultAudience ?? '');
+  const [voiceDescription, setVoiceDescription] = useState(kit?.voiceDescription ?? '');
+  const [logoStorageKey, setLogoStorageKey] = useState(kit?.logoStorageKey ?? '');
+  const [logoPreview, setLogoPreview] = useState(kit?.logoUrl ?? '');
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+
+  const uploadLogo = (file: File | null) => {
+    if (!file) return;
+    setUploadingLogo(true);
+    uploadBrandLogo(file)
+      .then((key) => { setLogoStorageKey(key); setLogoPreview(URL.createObjectURL(file)); })
+      .catch((e) => toast.error('Logo upload failed', e instanceof ApiRequestError ? e.displayMessage : (e as Error).message))
+      .finally(() => setUploadingLogo(false));
+  };
+
+  const submit = () => {
+    if (!name.trim()) { toast.error('Give the brand a name'); return; }
+    const input = { name, primaryColor, accentColor, defaultCta, defaultTone, defaultAudience, voiceDescription, logoStorageKey };
+    const done = () => { toast.success(kit ? 'Brand updated' : 'Brand created'); onClose(); };
+    const fail = (e: unknown) => toast.error('Save failed', e instanceof ApiRequestError ? e.displayMessage : (e as Error).message);
+    if (kit) patch.mutate({ id: kit.id, input }, { onSuccess: done, onError: fail });
+    else create.mutate(input, { onSuccess: done, onError: fail });
+  };
+
+  return (
+    <div className="rounded-lg border border-line bg-surface-2/40 p-3">
+      <div className="flex items-start gap-3">
+        <div className="h-14 w-14 shrink-0 overflow-hidden rounded-md border border-line bg-surface">
+          {logoPreview ? <img src={logoPreview} alt="" className="h-full w-full object-contain" /> : <div className="flex h-full w-full items-center justify-center text-content-tertiary"><Palette className="h-5 w-5" /></div>}
+        </div>
+        <div className="flex-1 space-y-2.5">
+          <Input label="Brand name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Fortune Academy" />
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-content-secondary hover:text-content">
+            {uploadingLogo ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+            {logoStorageKey ? 'Replace logo' : 'Upload logo'}
+            <input type="file" className="hidden" accept="image/png,image/jpeg,image/webp,image/svg+xml"
+              onChange={(e) => { uploadLogo(e.target.files?.[0] ?? null); e.target.value = ''; }} />
+          </label>
+        </div>
+      </div>
+      <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <Input label="Primary colour" value={primaryColor} onChange={(e) => setPrimaryColor(e.target.value)} placeholder="#2563EB" />
+        <Input label="Accent colour" value={accentColor} onChange={(e) => setAccentColor(e.target.value)} placeholder="#F59E0B" />
+        <Input label="Default tone" value={defaultTone} onChange={(e) => setDefaultTone(e.target.value)} placeholder="energetic, bold" />
+        <Input label="Default audience" value={defaultAudience} onChange={(e) => setDefaultAudience(e.target.value)} placeholder="first-time creators" />
+      </div>
+      <div className="mt-2.5 space-y-2.5">
+        <Input label="Default CTA" value={defaultCta} onChange={(e) => setDefaultCta(e.target.value)} placeholder="Join the free masterclass" />
+        <Textarea label="Brand voice" hint="Do / don't say, personality — handed to the script writer" value={voiceDescription}
+          onChange={(e) => setVoiceDescription(e.target.value)} rows={2} />
+      </div>
+      <div className="mt-3 flex justify-end gap-2">
+        <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button type="button" loading={create.isPending || patch.isPending} onClick={submit}>{kit ? 'Save brand' : 'Create brand'}</Button>
+      </div>
     </div>
   );
 }
