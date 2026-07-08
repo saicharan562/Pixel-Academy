@@ -3,9 +3,8 @@ import { bullConnection, QUEUE_NAMES, type CourseOutlineJob } from './queues.js'
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { uuidv7 } from '../lib/uuid.js';
-import { generateCurriculum } from '../lib/gemini.js';
+import { generateCurriculum, deriveBriefFromPage } from '../lib/gemini.js';
 import { fetchPageText } from '../lib/landing-page.js';
-import { deriveBriefFromPage } from '../lib/gemini.js';
 import { resolveContentConfig } from '../lib/app-settings.js';
 import { pushToUser } from '../realtime/io.js';
 import type { ContentAgent } from '@pixel/shared';
